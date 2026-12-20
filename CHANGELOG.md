@@ -13,6 +13,8 @@ All notable changes to wtfgif are documented here.
   codes if even one code per run would use too many bytes.
 - Keep the current run length in a local variable. Store codes for short
   runs together. Write four palette indices at a time in the SIMD encoder.
+- Use one multiplication to combine the top four bits of each RGB channel
+  into a histogram index. This keeps the same palette colors.
 - Crop transparent margins. Restore the previous canvas after a temporary
   overlay when the animation returns to the same image.
 - Skip comparisons after the previous image clears all visible pixels.
@@ -24,6 +26,10 @@ All notable changes to wtfgif are documented here.
 - Prepare the compression methods during explicit initialization. This
   increases startup time, especially for the full package. Call
   `initializeWasmGlobally()` once before the first request.
+- If you call the three low-level `encode_rgba_quality_*_scratch_from_input`
+  WebAssembly functions directly, pass the new final argument `nearest`.
+  Use `false` for the default color mapping. Use the JavaScript and
+  WebAssembly files from the same release.
 
 ## 3.4.0 - 2026-12-20
 

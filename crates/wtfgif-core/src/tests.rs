@@ -1735,21 +1735,21 @@ fn local_palette_mode_preserves_independent_exact_frame_colors() {
 }
 #[test]
 fn packed_quality_histogram_indices_match_channel_indices() {
-    for red in (0..=255u16).step_by(17) {
-        for green in (0..=255u16).step_by(17) {
-            for blue in (0..=255u16).step_by(17) {
-                let packed = u32::from(red as u8)
-                    | (u32::from(green as u8) << 8)
-                    | (u32::from(blue as u8) << 16)
-                    | 0xaa00_0000;
-                assert_eq!(
-                    quality_histogram_index_packed::<4>(packed),
-                    quality_histogram_index_bits_const::<4>(red as u8, green as u8, blue as u8,)
-                );
-                assert_eq!(
-                    quality_histogram_index_packed::<5>(packed),
-                    quality_histogram_index_bits_const::<5>(red as u8, green as u8, blue as u8,)
-                );
+    // Test every five-bit cell with the unused bits and alpha clear or set.
+    for red in (0..=255u8).step_by(8) {
+        for green in (0..=255u8).step_by(8) {
+            for blue in (0..=255u8).step_by(8) {
+                let rgb = u32::from_le_bytes([red, green, blue, 0]);
+                for packed in [rgb, rgb | 0xff07_0707] {
+                    assert_eq!(
+                        quality_histogram_index_packed::<4>(packed),
+                        quality_histogram_index_bits_const::<4>(red, green, blue)
+                    );
+                    assert_eq!(
+                        quality_histogram_index_packed::<5>(packed),
+                        quality_histogram_index_bits_const::<5>(red, green, blue)
+                    );
+                }
             }
         }
     }

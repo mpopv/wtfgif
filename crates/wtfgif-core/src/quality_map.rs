@@ -45,8 +45,8 @@ pub(crate) unsafe fn mapped_quality_four_pixels_simd<
     histogram_to_palette_pointer: *const u8,
 ) -> u32 {
     use core::arch::wasm32::{
-        i32x4_bitmask, i32x4_extract_lane, u32x4_lt, u32x4_shl, u32x4_shr, u32x4_splat, v128_and,
-        v128_bitselect, v128_load, v128_or,
+        i32x4_bitmask, i32x4_extract_lane, u32x4_lt, u32x4_mul, u32x4_shl, u32x4_shr, u32x4_splat,
+        v128_and, v128_bitselect, v128_load, v128_or,
     };
 
     let pixels = v128_load(rgba_pointer.cast());
@@ -70,13 +70,8 @@ pub(crate) unsafe fn mapped_quality_four_pixels_simd<
             v128_and(u32x4_shr(pixels, 19), u32x4_splat(0x001f)),
         )
     } else {
-        v128_or(
-            v128_or(
-                v128_and(u32x4_shl(pixels, 4), u32x4_splat(0x0f00)),
-                v128_and(u32x4_shr(pixels, 8), u32x4_splat(0x00f0)),
-            ),
-            v128_and(u32x4_shr(pixels, 20), u32x4_splat(0x000f)),
-        )
+        let rgb = v128_and(pixels, u32x4_splat(RGB444_MASK));
+        u32x4_shr(u32x4_mul(rgb, u32x4_splat(RGB444_MULTIPLIER)), 20)
     };
     let indices = if HAS_TRANSPARENT {
         v128_bitselect(u32x4_splat(1 << (BITS * 3)), indices, transparent)

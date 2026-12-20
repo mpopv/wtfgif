@@ -2,6 +2,12 @@
 
 use super::*;
 
+// In a little-endian RGBA word, the high four bits of R, G and B start at
+// bits 4, 12 and 20. The multiplier adds copies shifted by 12 and 24 bits.
+// Bits 31 through 20 then hold R, G and B in that order.
+pub(crate) const RGB444_MASK: u32 = 0x00f0_f0f0;
+pub(crate) const RGB444_MULTIPLIER: u32 = (1 << 24) | (1 << 12) | 1;
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct RgbHistogramBin {
     pub(crate) count: u64,
@@ -44,7 +50,7 @@ pub(crate) fn quality_histogram_index_packed<const BITS: usize>(packed: u32) -> 
     if BITS == 5 {
         (((packed << 7) & 0x7c00) | ((packed >> 6) & 0x03e0) | ((packed >> 19) & 0x001f)) as usize
     } else if BITS == 4 {
-        (((packed << 4) & 0x0f00) | ((packed >> 8) & 0x00f0) | ((packed >> 20) & 0x000f)) as usize
+        ((packed & RGB444_MASK).wrapping_mul(RGB444_MULTIPLIER) >> 20) as usize
     } else {
         quality_histogram_index_bits_const::<BITS>(
             packed as u8,
