@@ -91,12 +91,13 @@ pub(crate) unsafe fn mapped_quality_four_pixels_simd<
 }
 
 #[inline(always)]
-pub(crate) unsafe fn mapped_quality_eight_pixels<const BITS: usize, const HAS_TRANSPARENT: bool>(
+unsafe fn write_quality_eight_pixels<const BITS: usize, const HAS_TRANSPARENT: bool>(
     rgba_pointer: *const u8,
     alpha_threshold: u8,
     _transparent_index: u8,
     histogram_to_palette_pointer: *const u8,
-) -> u64 {
+    output: *mut u8,
+) {
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     {
         let low = mapped_quality_four_pixels_simd::<BITS, HAS_TRANSPARENT>(
@@ -111,7 +112,9 @@ pub(crate) unsafe fn mapped_quality_eight_pixels<const BITS: usize, const HAS_TR
             _transparent_index,
             histogram_to_palette_pointer,
         );
-        u64::from(low) | (u64::from(high) << 32)
+        // Each SIMD group already produces four packed indices.
+        std::ptr::write_unaligned(output.cast::<u32>(), low.to_le());
+        std::ptr::write_unaligned(output.add(4).cast::<u32>(), high.to_le());
     }
     #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
     {
@@ -126,7 +129,7 @@ pub(crate) unsafe fn mapped_quality_eight_pixels<const BITS: usize, const HAS_TR
             );
             codes |= u64::from(code) << (lane * 8);
         }
-        codes
+        std::ptr::write_unaligned(output.cast::<u64>(), codes.to_le());
     }
 }
 
@@ -197,15 +200,15 @@ pub(crate) fn map_quality_frame<const BITS: usize, const HAS_TRANSPARENT: bool>(
             out[pixel..pixel + 8].copy_from_slice(&previous_indices[pixel..pixel + 8]);
             continue;
         }
-        let codes = unsafe {
-            mapped_quality_eight_pixels::<BITS, HAS_TRANSPARENT>(
+        unsafe {
+            write_quality_eight_pixels::<BITS, HAS_TRANSPARENT>(
                 rgba_pointer.add(offset),
                 alpha_threshold,
                 transparent_index,
                 table,
-            )
-        };
-        unsafe { std::ptr::write_unaligned(out_pointer.add(pixel).cast::<u64>(), codes.to_le()) };
+                out_pointer.add(pixel),
+            );
+        }
     }
     for (pixel, slot) in out.iter_mut().enumerate().skip(groups * 8) {
         let packed =
@@ -241,13 +244,13 @@ pub(crate) fn map_quality_pixels_grouped<const BITS: usize, const HAS_TRANSPAREN
     let mut pixel = 0usize;
     while pixel + 8 <= pixel_count {
         unsafe {
-            let codes = mapped_quality_eight_pixels::<BITS, HAS_TRANSPARENT>(
+            write_quality_eight_pixels::<BITS, HAS_TRANSPARENT>(
                 rgba_pointer.add(pixel * 4),
                 alpha_threshold,
                 transparent_index,
                 table,
+                indexed_pointer.add(pixel),
             );
-            std::ptr::write_unaligned(indexed_pointer.add(pixel).cast::<u64>(), codes.to_le());
         }
         pixel += 8;
     }

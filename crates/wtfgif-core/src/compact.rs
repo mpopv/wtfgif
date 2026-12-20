@@ -26,19 +26,18 @@
 
 use super::*;
 
-/// Longest run, in pixels, that a single dictionary code may represent. The
-/// fixed code width already bounds chains to a few hundred codes per clear.
-const RUN_LENGTH_LIMIT: usize = 255;
-const RUN_CODE_STRIDE: usize = RUN_LENGTH_LIMIT + 1;
-const RUN_CODE_TABLE_LEN: usize = 256 * RUN_CODE_STRIDE;
+// Each code can extend a run by one pixel. At most 254 data codes fit
+// between two clear codes at the largest minimum code size.
+const RUN_LENGTH_LIMIT: usize = (1 << 8) - 2;
+const RUN_CODE_STRIDE: usize = 256;
+const RUN_CODE_TABLE_LEN: usize = (RUN_LENGTH_LIMIT + 1) * RUN_CODE_STRIDE;
 const BYTE_LANES: u64 = 0x0101_0101_0101_0101;
 // The grouped run detector in `run_lzw_codes` tests three equal pairs.
 const _: () = assert!(MIN_CODED_RUN == 4);
 
 pub(crate) struct CompactScratch {
-    /// `run_codes[value * RUN_CODE_STRIDE + length]` is the dictionary code
-    /// for `length` copies of `value`. Entries above the per-value maximum
-    /// tracked by the writer are stale and never read.
+    /// Store codes for each length together. Short runs of different
+    /// colors then use adjacent rows near the start of the table.
     run_codes: Vec<u16>,
     /// Pixels of the current differenced rectangle.
     pixels: Vec<u8>,
@@ -1279,8 +1278,9 @@ fn run_lzw_codes<S: RunLzwSink>(
     let first_entry = clear + 2;
     let entry_limit = (1u32 << (minimum_code_size + 1)) - 1;
     let mut longest_run = [1u8; 256];
-    let mut next_entry = first_entry;
-    let mut fresh = true;
+    // The first data code after a clear creates no entry. Start one
+    // position earlier so every data code uses the same increment.
+    let mut next_entry = first_entry - 1;
     let length = pixels.len();
     let pointer = pixels.as_ptr();
     sink.code(clear);
@@ -1291,7 +1291,7 @@ fn run_lzw_codes<S: RunLzwSink>(
         // entries they create are simply not tracked for reuse. A run that
         // starts in the last lanes is found from the next group instead.
         let mut end = 0usize;
-        if !fresh && position + 9 <= length {
+        if position != 0 && position + 9 <= length {
             let (group, following) = unsafe {
                 (
                     load_u64(pointer.add(position)),
@@ -1335,38 +1335,32 @@ fn run_lzw_codes<S: RunLzwSink>(
         }
         let mut remaining = end - position;
         position = end;
-        let row = usize::from(value) * RUN_CODE_STRIDE;
-        // Pixels covered by the previous code when it belongs to this run.
-        let mut previous_length = 0usize;
+        let column = usize::from(value);
+        let mut longest = usize::from(longest_run[column]);
+        let mut continuing = false;
         while remaining > 0 {
             if next_entry == entry_limit {
                 sink.code(clear);
-                next_entry = first_entry;
-                fresh = true;
+                next_entry = first_entry - 1;
                 longest_run = [1u8; 256];
-                previous_length = 0;
-            }
-            let mut longest = usize::from(longest_run[usize::from(value)]);
-            if !fresh && previous_length == longest && longest < RUN_LENGTH_LIMIT {
-                // This code makes the decoder add `value` repeated
-                // `longest + 1` times as entry `next_entry`.
+                longest = 1;
+            } else if continuing {
+                // A shorter code would have finished the run. The previous
+                // code used the full length, so the decoder can extend it.
+                debug_assert!(longest < RUN_LENGTH_LIMIT);
                 longest += 1;
-                run_codes[row + longest] = next_entry as u16;
-                longest_run[usize::from(value)] = longest as u8;
+                run_codes[longest * RUN_CODE_STRIDE + column] = next_entry as u16;
+                longest_run[column] = longest as u8;
             }
             let run = remaining.min(longest);
             sink.code(if run == 1 {
                 u32::from(value)
             } else {
-                u32::from(run_codes[row + run])
+                u32::from(run_codes[run * RUN_CODE_STRIDE + column])
             });
-            if fresh {
-                fresh = false;
-            } else {
-                next_entry += 1;
-            }
+            next_entry += 1;
             remaining -= run;
-            previous_length = run;
+            continuing = true;
         }
     }
     sink.code(clear + 1);
@@ -1463,6 +1457,31 @@ mod tests {
                 } else if bits == 8 {
                     assert_eq!(smallest, fastest);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_starts_over_after_each_dictionary_clear() {
+        for bits in 2..=8 {
+            let interval = (1usize << bits) - 2;
+            // A single color produces codes for 1, 2, ... interval pixels.
+            let full = interval * (interval + 1) / 2;
+            let pixels = vec![(interval + 1) as u8; full * 2 + 1];
+            let mut codes = table();
+            for n in 1..=2 {
+                let length = full * n;
+                let count = n * (interval + 1) + 1;
+                assert_eq!(
+                    count_run_lzw_codes(&pixels[..length], bits, &mut codes),
+                    count
+                );
+                // One more pixel needs another clear and a literal.
+                assert_eq!(
+                    count_run_lzw_codes(&pixels[..=length], bits, &mut codes),
+                    count + 2
+                );
+                round_trip(&pixels[..=length], bits);
             }
         }
     }

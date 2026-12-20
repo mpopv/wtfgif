@@ -11,6 +11,8 @@ All notable changes to wtfgif are documented here.
   Write the complete end code when the last pixel changes the code width.
 - Reuse the code count when the encoder compares run lengths. Skip wider
   codes if even one code per run would use too many bytes.
+- Keep the current run length in a local variable. Store codes for short
+  runs together. Write four palette indices at a time in the SIMD encoder.
 - Crop transparent margins. Restore the previous canvas after a temporary
   overlay when the animation returns to the same image.
 - Skip comparisons after the previous image clears all visible pixels.
