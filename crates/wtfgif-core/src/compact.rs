@@ -152,13 +152,12 @@ fn include(bounds: &mut Option<Rect>, row: usize, first: usize, last: usize) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FramePlan {
     rect: Rect,
-    /// Pixels the canvas already shows may be left to it.
+    /// True if this image can use pixels left on the canvas.
     delta: bool,
     disposal: u8,
     /// A transparent margin was trimmed from a full-canvas plan.
     cropped_full: bool,
-    /// The previous frame's rectangle, which its restore-to-background
-    /// disposal clears to transparent before this frame is drawn.
+    /// Part of the canvas cleared before a delta frame is drawn.
     cleared: Option<Rect>,
 }
 
@@ -536,40 +535,56 @@ fn plan_frames(
     plans.push(FramePlan::full(width, height));
     for frame_index in 1..frame_count {
         let (before, after) = (frame(frame_index - 1), frame(frame_index));
-        // Behind a previous frame that already covers most of the canvas, clear
-        // the whole canvas on the first pixel that turns transparent instead of
-        // measuring exactly where they are.
-        let previous_rect = plans[frame_index - 1].rect;
+        let previous = &mut plans[frame_index - 1];
+        let previous_rect = previous.rect;
         let clears = transparent_index.and_then(|index| {
             if previous_rect.width() * previous_rect.height() * 4 >= frame_len * 3 {
+                // If the image already covers most of the canvas, clear it all.
                 any_clears(before, after, index).then_some(FramePlan::full(width, height).rect)
+            } else if !previous.delta {
+                // The previous image started with a clear canvas. Its rectangle
+                // contains every opaque pixel that can turn transparent.
+                any_clears(before, after, index).then_some(previous_rect)
             } else {
                 clears_rect(before, after, width, index)
             }
         });
-        let (rect, cleared) = match (clears, transparent_index) {
+        let (rect, cleared, delta) = match (clears, transparent_index) {
             (Some(clears), Some(index)) => {
-                // Pixels that turn transparent are removed by restoring the
-                // previous frame's area, grown to cover them, to background.
-                // This frame then redraws its opaque pixels inside that area.
-                let previous = &mut plans[frame_index - 1];
+                // Include all pixels that turn transparent in the previous
+                // frame's restore-to-background rectangle.
                 previous.disposal = 2;
-                previous.rect = previous.rect.union(clears);
-                let cleared = previous.rect;
-                (
-                    changed_rect_after_clear(before, after, width, index, cleared),
-                    Some(cleared),
-                )
+                previous.rect = previous_rect.union(clears);
+                if !previous.delta || previous.covers(width, height) {
+                    // No pixels remain on the canvas. Draw only this image's
+                    // opaque bounds. A transparent fill would change nothing.
+                    (Some(opaque_bounds(after, width, index)), None, false)
+                } else {
+                    let cleared = previous.rect;
+                    (
+                        changed_rect_after_clear(before, after, width, index, cleared),
+                        Some(cleared),
+                        true,
+                    )
+                }
             }
             _ => {
-                plans[frame_index - 1].disposal = 1;
-                (changed_rect(before, after, width), None)
+                previous.disposal = 1;
+                // Two changed corners prove that the bounds span every row
+                // and column. Skip the scan in that case.
+                let rect = if before[0] != after[0] && before[frame_len - 1] != after[frame_len - 1]
+                {
+                    Some(FramePlan::full(width, height).rect)
+                } else {
+                    changed_rect(before, after, width)
+                };
+                (rect, None, true)
             }
         };
         plans.push(FramePlan {
             // An unchanged frame still needs an image: one kept pixel.
             rect: rect.unwrap_or(Rect::PIXEL),
-            delta: true,
+            delta,
             disposal: 1,
             cropped_full: false,
             cleared,
@@ -1804,6 +1819,50 @@ mod tests {
                 check_animation(&indices, width, height, frame_count, &palette, transparent);
             }
         }
+    }
+
+    #[test]
+    fn opposite_corners_bound_the_full_canvas() {
+        for (width, height) in [(1, 1), (1, 9), (9, 1), (17, 13)] {
+            let n = usize::from(width) * usize::from(height);
+            let mut stream = vec![0; 2 * n];
+            stream[n] = 1;
+            stream[2 * n - 1] = 1;
+            let mut plans = Vec::new();
+            plan_frames(&mut plans, &stream, width, height, 2, None, false);
+            assert!(plans[1].covers(usize::from(width), usize::from(height)));
+            // A change at just one corner still permits a one-pixel crop.
+            if n > 1 {
+                stream[2 * n - 1] = 0;
+                plan_frames(&mut plans, &stream, width, height, 2, None, false);
+                assert_eq!(plans[1].rect, Rect::PIXEL);
+            }
+        }
+    }
+
+    #[cfg(not(feature = "encode-only"))]
+    #[test]
+    fn a_clear_canvas_can_be_reused_until_a_frame_keeps_pixels() {
+        let palette = [0xff0000, 0x00ff00, 0x0000ff, 0];
+        let mut frames = [[3u8; 32]; 5];
+        frames[0][1] = 0;
+        frames[1][11] = 1;
+        frames[1][20] = 2;
+        frames[2][24] = 0;
+        frames[3][24] = 0;
+        frames[3][31] = 1;
+        // Clear the retained pixel before the last frame starts.
+        let stream = frames.concat();
+        let mut plans = Vec::new();
+        plan_frames(&mut plans, &stream, 8, 4, 5, Some(3), false);
+        assert_eq!(plans[1].rect.width(), 2);
+        assert_eq!(plans[1].rect.height(), 2);
+        assert!(!plans[1].delta);
+        assert!(!plans[2].delta);
+        assert!(plans[3].delta);
+        assert_eq!(plans[3].rect.width(), 8);
+        assert_eq!(plans[3].disposal, 2);
+        check_animation(&stream, 8, 4, frames.len(), &palette, Some(3));
     }
 
     #[cfg(not(feature = "encode-only"))]
