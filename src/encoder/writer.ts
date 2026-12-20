@@ -25,6 +25,10 @@ import type {
 	RgbaGifFrame,
 	RgbaGifFrames,
 } from "./quality";
+import {
+	prepareQualityEncoderRuntime,
+	QUALITY_INITIAL_INPUT_CAPACITY,
+} from "./quality";
 
 const WASM_LZW_MIN_INDEX_COUNT = 8192;
 const TRANSPARENT_ALPHA_THRESHOLD = 128;
@@ -43,7 +47,7 @@ function copyRgbaFramesToWasmScratch(
 	frameByteSize: number,
 	frameCount: number,
 ): WebAssembly.Memory | null {
-	prepareWasmEncoderModule(wasmCore);
+	bindEncoderMemory(wasmCore);
 	const inputLength = frameByteSize * frameCount;
 	const scratchMemory = lzwScratchMemory;
 	if (!scratchMemory) return null;
@@ -70,26 +74,47 @@ function copyRgbaFramesToWasmScratch(
 	return scratchMemory;
 }
 
-/**
- * Bind the Wasm memory without allocating source or output scratch. The first
- * encode reserves exactly the input range it needs, keeping initialization
- * cold and allocation-free.
- */
+function bindEncoderMemory(wasmCore: WasmEncodeCoreModule | null): void {
+	if (lzwScratchMemoryModule === wasmCore) return;
+	lzwScratchMemoryModule = wasmCore;
+	lzwScratchMemory = wasmCore?.wasm_memory() ?? null;
+	lzwInputScratchPointer = 0;
+	lzwInputScratchCapacity = 0;
+}
+
+// Explicit initialization prepares the global encoder first. Each local
+// frame uses all 256 palette entries, with no data from an application.
 export function prepareWasmEncoderModule(
 	wasmCore: WasmEncodeCoreModule | null,
 ): void {
-	if (!wasmCore) {
-		lzwScratchMemoryModule = null;
-		lzwScratchMemory = null;
-		lzwInputScratchPointer = 0;
-		lzwInputScratchCapacity = 0;
-		return;
+	if (lzwScratchMemoryModule === wasmCore) return;
+	bindEncoderMemory(wasmCore);
+	if (!wasmCore || !lzwScratchMemory) return;
+	lzwInputScratchPointer = wasmCore.indexed_lzw_input_scratch_reserve(
+		QUALITY_INITIAL_INPUT_CAPACITY,
+	);
+	lzwInputScratchCapacity = QUALITY_INITIAL_INPUT_CAPACITY;
+	prepareQualityEncoderRuntime(
+		wasmCore,
+		lzwScratchMemory,
+		lzwInputScratchPointer,
+	);
+	const pixels = new Uint32Array(16 * 16 * 2);
+	for (let i = 0; i < pixels.length; i++) {
+		pixels[i] = 0xff000000 | (Math.imul(i, 16777619) & 0xffffff);
 	}
-	if (lzwScratchMemoryModule === wasmCore && lzwScratchMemory) return;
-	lzwScratchMemoryModule = wasmCore;
-	lzwScratchMemory = wasmCore.wasm_memory();
-	lzwInputScratchPointer = 0;
-	lzwInputScratchCapacity = 0;
+	const frames = new Uint8Array(pixels.buffer);
+	for (let pass = 0; pass < 16; pass++) {
+		encodeRgbaGifFrames({
+			width: 16,
+			height: 16,
+			frames,
+			delay: 0,
+			backend: "wasm",
+			paletteMode: "local",
+			mode: pass === 0 ? "smallest" : "fastest",
+		});
+	}
 }
 
 export type IndexedGifFrame = Uint8Array | number[];
@@ -2057,7 +2082,7 @@ function tryEncodeLiteralLzwWithWasm(
 	const wasmMinCodeSize = minCodeSize <= 6 ? 7 : minCodeSize;
 	const encodeIntoScratch = wasmCore.encode_indexed_literal_lzw_scratch;
 	const canUseDirectInput = minCodeSize > 4;
-	prepareWasmEncoderModule(wasmCore);
+	bindEncoderMemory(wasmCore);
 	const scratchMemory = lzwScratchMemory;
 	if (!scratchMemory) return null;
 	let length: number;
@@ -2098,7 +2123,7 @@ function encodeIndexedGifWithWasmScratch(
 	delay: number,
 	loopCount: number,
 ): Uint8Array {
-	prepareWasmEncoderModule(wasmCore);
+	bindEncoderMemory(wasmCore);
 	const scratchMemory = lzwScratchMemory;
 	if (!scratchMemory) {
 		throw new Error("WebAssembly encoder memory is unavailable.");

@@ -10,7 +10,7 @@ import { getWasmQualityCoreModule } from "../wasm/qualityRuntime";
 
 const DEFAULT_ALPHA_THRESHOLD = 128;
 const QUALITY_LOW_RES_BYTE_LIMIT = 1_000_000 * 4;
-const QUALITY_INITIAL_INPUT_CAPACITY = 4 * 1024 * 1024;
+export const QUALITY_INITIAL_INPUT_CAPACITY = 4 * 1024 * 1024;
 const QUALITY_LARGE_TIER_PIXEL_COUNT = 1001 * 1000;
 const QUALITY_TIER_PIXEL_COUNT = 128 * 128 * 8;
 
@@ -92,7 +92,7 @@ function fillHistogram(
 	}
 }
 
-function prepareQualityEncoderRuntime(
+export function prepareQualityEncoderRuntime(
 	module: WasmQualityCoreModule,
 	memory: WebAssembly.Memory,
 	inputPointer: number,

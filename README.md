@@ -280,7 +280,10 @@ entry point. This minimizes squared RGB error for the selected palette.
 It can increase file size and encode time.
 
 In the full package, use `paletteMode: "local"` for a separate palette in
-each frame. Local palettes use `mode: "fastest"` by default. This writes
+each frame. When you call `initializeWasmGlobally()`, the full package
+prepares the global encoder and reserves 4 MiB for input. It also prepares
+both local compression methods with two fixed 16×16 images.
+Local palettes use `mode: "fastest"` by default. This writes
 literal codes. Select `mode: "smallest"` with WebAssembly to try dictionary
 compression and keep the shorter stream for each frame.
 Omit `mapping` for local palettes, a supplied palette, or the native addon.

@@ -229,8 +229,9 @@ function readmePareto(receipt) {
 		: "Transparency matched every pixel.";
 	return `The chart compares ${rows.length} encoder configurations in Node.js on the same MakeEmoji animation.
 ${transparency}
-The frontier includes ${list(frontier.map((row) => row.label))}.
-The [results table](BENCHMARKS.md#speed-against-file-size) also shows which configurations are on the frontier when RGB PSNR is a third criterion. Each median uses ${receipt.benchmark.processesPerImplementation} fresh processes per
+The dashed line shows the time and size frontier for ${list(frontier.map((row) => row.label))}.
+Diamonds mark the frontier when RGB PSNR is a third criterion. These files have correct transparency, frame delays and loop count.
+Each median in the [results table](BENCHMARKS.md#speed-against-file-size) uses ${receipt.benchmark.processesPerImplementation} fresh processes per
 encoder. See [\`benchmarks/pareto.json\`](benchmarks/pareto.json). gif.js
 needs browser workers, so it appears only in the Chrome comparison below.`;
 }
@@ -255,12 +256,14 @@ ${table.join("\n")}
 
 ${configurations.join("\n")}
 
-The chart shows the frontier for time and size. The last column adds RGB PSNR.
-It includes only files with correct transparency, delays and loop count.
+The dashed line shows the frontier for time and size. The diamonds and the
+last column add RGB PSNR. These results require correct transparency,
+delays and loop count.
 A result is on a frontier if no other result matches or improves all its
 measurements and improves at least one of them.
 
 The test used ${Object.entries(receipt.environment.libraries)
+		.filter(([name]) => name !== "gif.js" && name !== "gif.js.optimized")
 		.map(([name, version]) => `\`${name}@${version}\``)
 		.join(", ")}.
 
@@ -270,7 +273,7 @@ call. For gif-encoder-2 and gifencoder, we set a color key and keep the binary a
 The external Wasm libraries and sharp encode a fixed 2×2 animation during initialization.
 wtfgif uses its standard initialization. The PSNR here counts
 a pixel decoded transparent where the source is opaque as black.
-${receipt.benchmark.excluded} FFmpeg (GPL-2.0) and gifski (AGPL-3.0) are
+${receipt.benchmark.excluded} FFmpeg (GPL-2.0-or-later) and gifski (AGPL-3.0-or-later) are
 development dependencies of this benchmark only. The published package does
 not include or link them.
 Run \`npm run bench:pareto\` to measure it and \`npm run bench:charts\` to render

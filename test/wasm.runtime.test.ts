@@ -63,6 +63,37 @@ describe("WebAssembly runtime integration", () => {
 		expect(getWasmStatus().initialized).toBe(false);
 	});
 
+	test("prepares global and local compression once per module", () => {
+		const global = vi.fn(
+			fakeCoreModule.encode_rgba_quality_low_res_constant_delay_scratch_from_input,
+		);
+		const encode = vi.fn(
+			fakeCoreModule.encode_rgba_gif_advanced_scratch_from_input,
+		);
+		const module = createFakeWasmCoreModule({
+			encode_rgba_quality_low_res_constant_delay_scratch_from_input: global,
+			encode_rgba_gif_advanced_scratch_from_input: encode,
+		});
+		try {
+			wtfgif.setWasmCoreModule(module);
+			const globalCalls = global.mock.calls.length;
+			expect(globalCalls).toBeGreaterThan(0);
+			const calls = encode.mock.calls.length;
+			expect(new Set(encode.mock.calls.map((args) => args[10]))).toEqual(
+				new Set([1, 2]),
+			);
+			wtfgif.setWasmCoreModule(module);
+			expect(global).toHaveBeenCalledTimes(globalCalls);
+			expect(encode).toHaveBeenCalledTimes(calls);
+			wtfgif.cleanupWasm();
+			wtfgif.setWasmCoreModule(module);
+			expect(global).toHaveBeenCalledTimes(2 * globalCalls);
+			expect(encode).toHaveBeenCalledTimes(2 * calls);
+		} finally {
+			wtfgif.cleanupWasm();
+		}
+	});
+
 	test("cleanup and initialization control all encoders in the full package", async () => {
 		const options = {
 			width: 1,

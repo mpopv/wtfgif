@@ -55,7 +55,7 @@ export function createFakeWasmCoreModule(
 		quality_delay_scratch_reserve: zero,
 		encode_indexed_lzw_scratch_from_input: zero,
 		indexed_lzw_scratch_ptr: zero,
-		wasm_memory: () => new WebAssembly.Memory({ initial: 1 }),
+		wasm_memory: () => new WebAssembly.Memory({ initial: 64 }),
 		encode_indexed_literal_gif: emptyBytes,
 		encode_indexed_literal_gif_scratch_from_input: zero,
 		encode_indexed_literal_gif_with_delays: emptyBytes,

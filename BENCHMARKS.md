@@ -28,6 +28,8 @@ During initialization, sharp encodes a fixed 2×2 animation. This starts
 the libvips GIF writer and worker threads. The default wtfgif encoder
 reserves a 4 MiB input buffer and encodes fixed test images. It uses no
 pixels from the test set for this step.
+The local palette test uses the full package. It does the same preparation
+and also encodes two fixed 16×16 frames with both local compression methods.
 
 After input allocation, the test fills 64 MiB of unrelated memory and yields
 for one event loop turn. The encode timer starts before wtfgif copies the
