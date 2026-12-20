@@ -9,6 +9,8 @@ All notable changes to wtfgif are documented here.
   memory.
 - Use shorter LZW codes when an image uses only low palette indices.
   Write the complete end code when the last pixel changes the code width.
+- Reuse the code count when the encoder compares run lengths. Skip wider
+  codes if even one code per run would use too many bytes.
 - Crop transparent margins. Restore the previous canvas after a temporary
   overlay when the animation returns to the same image.
 - Skip comparisons after the previous image clears all visible pixels.

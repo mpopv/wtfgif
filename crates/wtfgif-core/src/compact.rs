@@ -347,9 +347,11 @@ pub(crate) fn encode_indexed_gif_compact(
                 let runs = own.len() - count_equal_neighbors(own);
                 let run_floor = (runs * (usize::from(minimum_code_size) + 1)).div_ceil(8) + 2;
                 if best_length > run_floor {
-                    let length = run_lzw_image_length(own, minimum_code_size, run_codes);
-                    if length < best_length {
-                        (best_length, run_image) = (length, Some(own));
+                    if let Some((size, length)) =
+                        shorter_run_image(own, minimum_code_size, run_codes, best_length)
+                    {
+                        best_length = length;
+                        run_image = Some((own, size));
                     }
                 }
                 // The fastest mode's stream for this frame is also a candidate,
@@ -364,34 +366,37 @@ pub(crate) fn encode_indexed_gif_compact(
                         transparent_index,
                         filled,
                     );
-                    if run_lzw_image_length(filled, minimum_code_size, run_codes) < best_length {
-                        run_image = Some(filled.as_slice());
+                    if let Some((size, length)) =
+                        shorter_run_image(filled, minimum_code_size, run_codes, best_length)
+                    {
+                        best_length = length;
+                        run_image = Some((filled.as_slice(), size));
                     }
-                }
-                if let Some(image) = run_image {
-                    output.truncate(image_start);
-                    write_run_lzw_image_best(&mut output, image, minimum_code_size, run_codes);
                 }
                 // Keep the fastest mode's full frame if it costs less. Cropping
                 // preserves pixel order, so the full frame has at least as many
                 // runs as the crop and the same lower bound applies.
-                if plan.cropped_full
-                    && output.len() - image_start > run_floor
-                    && run_lzw_image_length(frame, minimum_code_size, run_codes)
-                        < output.len() - image_start
-                {
-                    output.truncate(frame_start);
-                    write_indexed_gif_frame_header(
-                        &mut output,
-                        0,
-                        0,
-                        width,
-                        height,
-                        delays.get(frame_index),
-                        frame_transparent,
-                        plan.disposal,
-                    );
-                    write_run_lzw_image_best(&mut output, frame, minimum_code_size, run_codes);
+                if plan.cropped_full && best_length > run_floor {
+                    if let Some((size, _)) =
+                        shorter_run_image(frame, minimum_code_size, run_codes, best_length)
+                    {
+                        output.truncate(frame_start);
+                        write_indexed_gif_frame_header(
+                            &mut output,
+                            0,
+                            0,
+                            width,
+                            height,
+                            delays.get(frame_index),
+                            frame_transparent,
+                            plan.disposal,
+                        );
+                        run_image = Some((frame, size));
+                    }
+                }
+                if let Some((image, size)) = run_image {
+                    output.truncate(image_start);
+                    write_run_lzw_image(&mut output, image, size, run_codes);
                 }
             } else {
                 let image: &[u8] = if fills {
@@ -965,32 +970,43 @@ impl FillWriter {
     }
 }
 
-/// Choose the LZW minimum code size for one image. A wider code than the
-/// palette needs gives each clear interval room for more and longer run codes,
-/// which pays off on flat images with few colors.
-fn choose_minimum_code_size(pixels: &[u8], palette_code_size: u8, run_codes: &mut [u16]) -> u8 {
+/// Choose the minimum code size. Wider codes allow longer runs between
+/// dictionary resets. Return the block length if the choice required a
+/// count. We only need the winning width for a block shorter than `limit`.
+fn choose_run_encoding(
+    pixels: &[u8],
+    palette_code_size: u8,
+    run_codes: &mut [u16],
+    limit: usize,
+) -> (u8, Option<usize>) {
     if palette_code_size >= 8 || pixels.len() < 2 {
-        return palette_code_size;
+        return (palette_code_size, None);
     }
     let equal = count_equal_neighbors(pixels);
     // Runs average fewer than two pixels: wider codes would only add bits.
     if equal * 2 < pixels.len() {
-        return palette_code_size;
+        return (palette_code_size, None);
     }
     // On flat corpus images the best wider size was 7 bits below a 128-color
     // palette and 8 bits at 128 colors; intermediate sizes never won.
     let wide = if palette_code_size < 7 { 7 } else { 8 };
     // Runs average at least four pixels: the wider code always won there.
     if equal * 4 >= pixels.len() * 3 {
-        return wide;
+        return (wide, None);
+    }
+    // Each run needs at least one code. The literal writer uses the same
+    // clear interval. One literal per run gives a lower bound that includes
+    // the clear codes, end code and sub-block lengths.
+    if literal_lzw_block_size(pixels.len() - equal, wide).unwrap_or(usize::MAX) >= limit {
+        return (palette_code_size, None);
     }
     let narrow_bits = count_run_lzw_codes(pixels, palette_code_size, run_codes)
         * (usize::from(palette_code_size) + 1);
     let wide_bits = count_run_lzw_codes(pixels, wide, run_codes) * (usize::from(wide) + 1);
     if wide_bits < narrow_bits {
-        wide
+        (wide, Some(run_block_bytes(wide_bits)))
     } else {
-        palette_code_size
+        (palette_code_size, Some(run_block_bytes(narrow_bits)))
     }
 }
 
@@ -1141,32 +1157,31 @@ fn count_run_lzw_codes(pixels: &[u8], minimum_code_size: u8, run_codes: &mut [u1
     counter.codes
 }
 
-/// The code size the run-aware stream uses for `pixels`: a wider one when the
-/// heuristic expects it to help, unless that would exceed the literal stream
-/// at the palette's own code size.
-fn run_lzw_code_size(pixels: &[u8], palette_code_size: u8, run_codes: &mut [u16]) -> (u8, usize) {
-    let code_size = choose_minimum_code_size(pixels, palette_code_size, run_codes);
-    let length = run_lzw_block_length(pixels, code_size, run_codes);
-    if code_size != palette_code_size
-        && length > literal_lzw_block_size(pixels.len(), palette_code_size).unwrap_or(usize::MAX)
-    {
-        let narrow = run_lzw_block_length(pixels, palette_code_size, run_codes);
-        return (palette_code_size, narrow);
-    }
-    (code_size, length)
-}
-
-/// Bytes of the image-data block the run-aware writer emits at this code
-/// size, including the code size byte, sub-block lengths, and terminator.
-fn run_lzw_block_length(pixels: &[u8], minimum_code_size: u8, run_codes: &mut [u16]) -> usize {
-    let codes = count_run_lzw_codes(pixels, minimum_code_size, run_codes);
-    let raw = (codes * (usize::from(minimum_code_size) + 1)).div_ceil(8);
+/// Include the code size, sub-block lengths and terminator.
+fn run_block_bytes(bits: usize) -> usize {
+    let raw = bits.div_ceil(8);
     1 + raw + raw.div_ceil(255) + 1
 }
 
-/// Bytes of the image-data block `write_run_lzw_image_best` emits.
-fn run_lzw_image_length(pixels: &[u8], palette_code_size: u8, run_codes: &mut [u16]) -> usize {
-    run_lzw_code_size(pixels, palette_code_size, run_codes).1
+/// Return the width and length only for a block shorter than `limit`.
+fn shorter_run_image(
+    pixels: &[u8],
+    palette_code_size: u8,
+    run_codes: &mut [u16],
+    limit: usize,
+) -> Option<(u8, usize)> {
+    let (mut width, counted) = choose_run_encoding(pixels, palette_code_size, run_codes, limit);
+    let mut measure = |size| {
+        run_block_bytes(count_run_lzw_codes(pixels, size, run_codes) * (usize::from(size) + 1))
+    };
+    let mut length = counted.unwrap_or_else(|| measure(width));
+    if width != palette_code_size
+        && length > literal_lzw_block_size(pixels.len(), palette_code_size).unwrap_or(usize::MAX)
+    {
+        width = palette_code_size;
+        length = measure(width);
+    }
+    (length < limit).then_some((width, length))
 }
 
 /// Append the run-aware image-data block at its best code size.
@@ -1176,7 +1191,7 @@ fn write_run_lzw_image_best(
     palette_code_size: u8,
     run_codes: &mut [u16],
 ) {
-    let code_size = choose_minimum_code_size(pixels, palette_code_size, run_codes);
+    let (code_size, _) = choose_run_encoding(pixels, palette_code_size, run_codes, usize::MAX);
     let image_start = output.len();
     write_run_lzw_image(output, pixels, code_size, run_codes);
     // The wider-code choice is a heuristic; never let it lose to the literal
@@ -1592,10 +1607,36 @@ mod tests {
     }
 
     #[test]
+    fn run_size_limit_matches_the_written_block() {
+        let mut codes = table();
+        for bits in 2..=8 {
+            let mask = (1usize << bits) - 1;
+            for run in [1, 2, 3, 4, 9, 257] {
+                let pixels: Vec<u8> = (0..4097).map(|i| ((i / run) & mask) as u8).collect();
+                for n in [1, 17, 126, 255, 512, pixels.len()] {
+                    let image = &pixels[..n];
+                    let mut expected = Vec::new();
+                    write_run_lzw_image_best(&mut expected, image, bits, &mut codes);
+                    let len = expected.len();
+                    // A tie keeps the existing stream. A one-byte saving must
+                    // select the same width and length as the actual writer.
+                    for limit in [1, len - 1, len] {
+                        assert_eq!(shorter_run_image(image, bits, &mut codes, limit), None);
+                    }
+                    assert_eq!(
+                        shorter_run_image(image, bits, &mut codes, len + 1),
+                        Some((expected[0], len))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn wider_codes_are_chosen_only_when_they_shrink_the_stream() {
         let mut flat = vec![0u8; 64 * 64];
         flat[100] = 1;
-        let chosen = choose_minimum_code_size(&flat, 2, &mut table());
+        let (chosen, _) = choose_run_encoding(&flat, 2, &mut table(), usize::MAX);
         assert!(chosen > 2);
         let bits =
             |size: u8| count_run_lzw_codes(&flat, size, &mut table()) * (usize::from(size) + 1);
@@ -1604,7 +1645,10 @@ mod tests {
         let noise: Vec<u8> = (0..4096)
             .map(|_| (xorshift(&mut state) & 3) as u8)
             .collect();
-        assert_eq!(choose_minimum_code_size(&noise, 2, &mut table()), 2);
+        assert_eq!(
+            choose_run_encoding(&noise, 2, &mut table(), usize::MAX).0,
+            2
+        );
     }
 
     #[cfg(not(feature = "encode-only"))]
