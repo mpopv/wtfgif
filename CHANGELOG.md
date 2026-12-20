@@ -2,6 +2,23 @@
 
 All notable changes to wtfgif are documented here.
 
+## 3.5.0 - 2026-12-20
+
+- Speed up dictionary compression. The encoder checks one of 16 slots per
+  prefix before it searches the hash table. It reuses about 256 KiB of extra
+  memory.
+- Use shorter LZW codes when an image uses only low palette indices.
+  Write the complete end code when the last pixel changes the code width.
+- Crop transparent margins. Restore the previous canvas after a temporary
+  overlay when the animation returns to the same image.
+- Select `mapping: "nearest"` for the nearest RGB color in a global palette.
+  In the full package, combine `paletteMode: "local"` with `mode: "smallest"`
+  to compress each local image with a dictionary. Both options can take
+  more time. The default settings stay the same.
+- Prepare the compression methods during explicit initialization. This
+  increases startup time, especially for the full package. Call
+  `initializeWasmGlobally()` once before the first request.
+
 ## 3.4.0 - 2026-12-20
 
 - Reduce startup time. The encoder now copies repeated pixel patterns during
