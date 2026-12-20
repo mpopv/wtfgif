@@ -1580,6 +1580,7 @@ fn quality_encoding_preserves_indexed_pixels() {
             CompactOptions {
                 independent_frames,
                 smallest: false,
+                nearest: false,
             },
             Vec::new(),
         )
@@ -1714,7 +1715,7 @@ fn local_palette_mode_preserves_independent_exact_frame_colors() {
         false,
         TRANSPARENT_ALPHA_THRESHOLD,
         RgbaQuantization::Exact,
-        RgbaPaletteMode::Local,
+        RgbaPaletteMode::Local { smallest: true },
     )
     .unwrap();
     let metadata = parse_metadata(&encoded).unwrap();
@@ -1724,7 +1725,7 @@ fn local_palette_mode_preserves_independent_exact_frame_colors() {
     assert!(metadata.frames.iter().all(|frame| frame.has_local_palette));
     assert_eq!(metadata.frames[0].delay, 4);
     assert_eq!(metadata.frames[1].delay, 9);
-    assert!(metadata.frames.iter().all(|frame| frame.disposal == 2));
+    assert!(metadata.frames.iter().all(|frame| frame.disposal == 3));
     for frame_index in 0..metadata.frames.len() {
         let decoded =
             decode_frame_pixels_inner(&encoded, &metadata, frame_index, PixelFormat::Rgba).unwrap();
@@ -2011,4 +2012,86 @@ fn literal_probes_decline_streams_whose_codes_widen() {
     let mut probe = [0u8; 6];
     assert!(decode_fixed_literal_stream::<3>(&literal, &mut probe));
     assert_eq!(probe, pixels);
+}
+
+#[test]
+fn nearest_mapping_matches_exhaustive_rgb_search() {
+    let mut state = 0x13ef_6721u32;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state
+    };
+    let mut colors = vec![0, 2, 0];
+    colors.extend((3..255).map(|_| next() & 0x00ff_ffff));
+    colors.push(0xffffff);
+    let mut rgba = Vec::new();
+    for alpha in [255, 178, 179] {
+        for blue in [1, 2, 0, 1] {
+            rgba.extend_from_slice(&[0, 0, blue, alpha]);
+        }
+        rgba.extend_from_slice(&[255, 255, 255, alpha]);
+    }
+    for _ in 0..8192 {
+        rgba.extend_from_slice(&next().to_le_bytes());
+    }
+    for (threshold, count) in [(0, 256), (179, 255), (179, 3), (179, 1)] {
+        let palette = &colors[..count];
+        let expected: Vec<_> = rgba
+            .chunks_exact(4)
+            .map(|p| {
+                if p[3] < threshold {
+                    255
+                } else {
+                    nearest_palette_index(p[0], p[1], p[2], palette)
+                }
+            })
+            .collect();
+        for bits in [4, 5] {
+            let mut seeds: Vec<_> = (0..1 << (bits * 3))
+                .map(|_| (next() as usize % count) as u8)
+                .collect();
+            // The wrong seed must not decide a tied match in favor of index one.
+            seeds[0] = (count > 1) as u8;
+            let mut actual = vec![0; expected.len()];
+            map_nearest_colors(&rgba, threshold, 255, bits, &seeds, palette, &mut actual);
+            for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+                assert_eq!(a, b, "pixel {i} at {bits} bits with {count} colors");
+            }
+        }
+    }
+}
+
+#[test]
+fn nearest_mapping_handles_grids_with_padding_and_midpoint_ties() {
+    let mut palette = Vec::new();
+    for r in [17, 61, 150] {
+        for g in [1, 101] {
+            for b in [0, 2, 4, 200] {
+                palette.push(rgb_key(r, g, b));
+            }
+        }
+    }
+    let mut rgba = Vec::new();
+    for value in 0..=255 {
+        rgba.extend_from_slice(&[value, 51, 3, 255]);
+        rgba.extend_from_slice(&[39, value, 102, 255]);
+        rgba.extend_from_slice(&[39, 51, value, 255]);
+        rgba.extend_from_slice(&[value, value, value, 0]);
+    }
+    palette.resize(255, *palette.last().unwrap());
+    let mut indexed = vec![0; rgba.len() / 4];
+    // Empty seeds require the grid table path to handle the entire image.
+    map_nearest_colors(&rgba, 128, 255, 4, &[], &palette, &mut indexed);
+    for (&index, p) in indexed.iter().zip(rgba.chunks_exact(4)) {
+        assert_eq!(
+            index,
+            if p[3] == 0 {
+                255
+            } else {
+                nearest_palette_index(p[0], p[1], p[2], &palette)
+            }
+        );
+    }
 }

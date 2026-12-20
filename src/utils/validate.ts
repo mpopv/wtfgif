@@ -36,3 +36,9 @@ export function checkedU8(value: number, message: string): number {
 	if (!isIntegerInRange(value, 0, 255)) throw new Error(message);
 	return value;
 }
+
+export function checkedMapping(mapping: "nearest" | "cell" | undefined): void {
+	if (mapping !== undefined && mapping !== "cell" && mapping !== "nearest") {
+		throw new Error('Mapping must be "cell" or "nearest".');
+	}
+}

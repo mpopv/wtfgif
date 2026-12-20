@@ -401,7 +401,7 @@ describe("Rust/Wasm core decode backend", () => {
 				expect(decoded).toStrictEqual(
 					frames.subarray(frame * frameBytes, (frame + 1) * frameBytes),
 				);
-				expect(localReader.frameInfo(frame).disposal).toBe(2);
+				expect(localReader.frameInfo(frame).disposal).toBe(3);
 			}
 		},
 	);

@@ -207,6 +207,7 @@ export interface WasmCoreModule {
 		alphaThreshold: number,
 		independentFrames: boolean,
 		smallest: boolean,
+		nearest: boolean,
 	) => number;
 	encode_rgba_quality_gif_constant_delay_scratch_from_input: (
 		length: number,
@@ -218,6 +219,7 @@ export interface WasmCoreModule {
 		alphaThreshold: number,
 		independentFrames: boolean,
 		smallest: boolean,
+		nearest: boolean,
 	) => number;
 	encode_rgba_quality_low_res_constant_delay_scratch_from_input: (
 		length: number,
@@ -229,6 +231,7 @@ export interface WasmCoreModule {
 		alphaThreshold: number,
 		independentFrames: boolean,
 		smallest: boolean,
+		nearest: boolean,
 	) => number;
 	gif_output_scratch_ptr: () => number;
 }
@@ -277,6 +280,7 @@ export interface WasmQualityCoreModule {
 		alphaThreshold: number,
 		independentFrames: boolean,
 		smallest: boolean,
+		nearest: boolean,
 	) => number;
 	quality_delay_scratch_reserve: (
 		inputLength: number,
@@ -292,6 +296,7 @@ export interface WasmQualityCoreModule {
 		alphaThreshold: number,
 		independentFrames: boolean,
 		smallest: boolean,
+		nearest: boolean,
 	) => number;
 	encode_rgba_quality_gif_constant_delay_scratch_from_input: (
 		length: number,
@@ -303,6 +308,7 @@ export interface WasmQualityCoreModule {
 		alphaThreshold: number,
 		independentFrames: boolean,
 		smallest: boolean,
+		nearest: boolean,
 	) => number;
 	gif_output_scratch_ptr: () => number;
 }

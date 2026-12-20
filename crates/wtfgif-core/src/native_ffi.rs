@@ -316,6 +316,7 @@ pub unsafe extern "C" fn wtfgif_encode_rgba_quality(
         CompactOptions {
             independent_frames: independent_frames != 0,
             smallest: smallest != 0,
+            nearest: false,
         },
         Vec::new(),
     ) else {

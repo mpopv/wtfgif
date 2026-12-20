@@ -134,6 +134,10 @@ operations increase WebAssembly memory. Call `dispose()` when you finish playbac
 
 ## Performance and tradeoffs
 
+The charts show the current source build. See the
+[encoder experiments](docs/encoder-experiments.md) for a comparison of each
+change with the published 3.4.0 package.
+
 <!-- benchmark:readme-corpus:start -->
 These results use the 128×128 MakeEmoji animation with 8 frames.
 The first two times measure the first encode after initialization.
@@ -197,7 +201,8 @@ per encoder. See [`benchmarks/encoder-race.json`](benchmarks/encoder-race.json).
 - **Color.** The default encoder builds one palette for the animation.
   When the colors do not fit, the encoder can group similar colors in histogram
   cells. Pixels in a cell can share one palette entry. Individual pixels can
-  have a closer palette color. The encoder does not dither, so gradients can
+  have a closer palette color. Use `mapping: "nearest"` to select it.
+  The encoder does not dither, so gradients can
   show bands. Use `paletteMode: "local"` in `wtfgif` for a palette per frame.
 
 <!-- benchmark:readme-startup:start -->
@@ -224,8 +229,9 @@ Use this entry point for RGBA encoding.
 
 #### `initializeWasmGlobally(): Promise<void>`
 
-Loads the encoder, choosing the SIMD build when the runtime supports it, and
-prepares it. Call it once before encoding.
+Call this function once before the first encode. It loads the SIMD build
+when the runtime supports it. It prepares both compression methods with
+fixed test images to reduce the time for the first real encode.
 
 #### `encodeRgbaGifFrames(options): Uint8Array`
 
@@ -237,6 +243,7 @@ prepares it. Call it once before encoding.
 | `delay` | `number`, `number[]`, or `Uint16Array` | `0` | Delay in hundredths of a second, for every frame or per frame. |
 | `loop` | `number` or `null` | play once | `0` repeats forever. Use 1–65535 for a fixed repeat count. |
 | `alphaThreshold` | `number` | `128` | Alpha values below this become transparent. |
+| `mapping` | `"cell"` or `"nearest"` | `"cell"` | Choose one color for each histogram cell or the nearest palette color for each opaque pixel. |
 | `independentFrames` | `boolean` | `false` | Write every frame as a complete, full-canvas image. Files get larger, but frames can be reordered without decoding (see `CompiledGif` below). |
 | `mode` | `"smallest"` or `"fastest"` | `"smallest"` | Use both compression methods or only run codes. |
 
@@ -266,8 +273,17 @@ const backwards = compiled.reverseFrames(); // Needs independent, full-canvas fr
 Use `independentFrames: true` in either entry point to prepare frames for
 reordering. This also works with zero delay. In the full package, the default
 quality encoder supports `delta: true` in both compression modes. Do not combine
-it with `independentFrames: true`. An explicit `mode: "smallest"` requires
-the global quality encoder and WebAssembly or the experimental native addon.
+it with `independentFrames: true`.
+
+Use `mapping: "nearest"` with the global WebAssembly quality encoder in either
+entry point. This minimizes squared RGB error for the selected palette.
+It can increase file size and encode time.
+
+In the full package, use `paletteMode: "local"` for a separate palette in
+each frame. Local palettes use `mode: "fastest"` by default. This writes
+literal codes. Select `mode: "smallest"` with WebAssembly to try dictionary
+compression and keep the shorter stream for each frame.
+Omit `mapping` for local palettes, a supplied palette, or the native addon.
 
 ### Edge runtimes
 

@@ -13,6 +13,7 @@ import { findChangedRect, type PixelRect } from "../utils/pixels";
 import {
 	checkedDimensions,
 	checkedFrameCount,
+	checkedMapping,
 	checkedU8,
 	checkedU16,
 } from "../utils/validate";
@@ -126,7 +127,7 @@ export interface EncodeRgbaGifFramesOptions extends QualityOptions {
 	delta?: boolean;
 	quantization?: GifQuantizationMode;
 	paletteMode?: GifPaletteMode;
-	/** The smallest mode requires the adaptive global quality encoder. */
+	/** Local palettes default to fastest. Select smallest for dictionary compression in Wasm. */
 	mode?: GifEncodeMode;
 }
 
@@ -266,6 +267,7 @@ export function encodeRgbaGifFrames(
 	options: EncodeRgbaGifFramesOptions,
 ): Uint8Array {
 	const mode = checkedMode(options.mode);
+	checkedMapping(options.mapping);
 	if (
 		options.delta !== undefined &&
 		options.independentFrames === options.delta
@@ -278,12 +280,14 @@ export function encodeRgbaGifFrames(
 		options.palette === undefined;
 	const nativeQuality =
 		quality &&
+		options.mapping === undefined &&
 		(options.backend === "native-addon" ||
 			((options.backend ?? "auto") === "auto" &&
 				getNativeAddonModule() !== null));
 	const independentFrames =
 		options.independentFrames ?? options.delta === false;
-	if (quality && !nativeQuality && options.backend !== "javascript") {
+	const backend = options.backend ?? "auto";
+	if (quality && !nativeQuality && (backend === "wasm" || backend === "auto")) {
 		const wasmOutput = encodeRgbaQualityWasm(
 			options,
 			independentFrames,
@@ -291,9 +295,18 @@ export function encodeRgbaGifFrames(
 		);
 		if (wasmOutput !== null) return wasmOutput;
 	}
-	if (mode === "smallest" && !nativeQuality) {
+	if (options.mapping !== undefined) {
 		throw new Error(
-			'mode: "smallest" needs the default quality encoder with WebAssembly or the native addon.',
+			"Mapping requires the global WebAssembly quality encoder without a supplied palette.",
+		);
+	}
+	if (
+		mode === "smallest" &&
+		!nativeQuality &&
+		options.paletteMode !== "local"
+	) {
+		throw new Error(
+			'mode: "smallest" needs the default quality encoder or local palettes in WebAssembly.',
 		);
 	}
 	return encodeRgbaGifFramesGeneral(options, independentFrames);
@@ -361,6 +374,7 @@ function encodeRgbaQualityWasm(
 					alphaThreshold,
 					independentFrames,
 					smallest,
+					options.mapping === "nearest",
 				)
 			: wasmCore.encode_rgba_quality_gif_scratch_from_input(
 					inputLength,
@@ -372,6 +386,7 @@ function encodeRgbaQualityWasm(
 					alphaThreshold,
 					independentFrames,
 					smallest,
+					options.mapping === "nearest",
 				);
 	if (outputLength === 0) throw new Error("Wasm quality encoding failed.");
 	return new Uint8Array(
@@ -478,7 +493,7 @@ function encodeRgbaGifFramesGeneral(
 				delta,
 				alphaThreshold,
 				quantizationCode(quantization),
-				paletteMode === "local" ? 1 : 0,
+				paletteMode === "local" ? (options.mode === "smallest" ? 2 : 1) : 0,
 			);
 		}
 		const rgbaFrames = flattenRgbaFrames(
@@ -518,6 +533,9 @@ function encodeRgbaGifFramesGeneral(
 		);
 	}
 
+	if (paletteMode === "local" && options.mode === "smallest") {
+		throw new Error('Local palettes in mode: "smallest" require WebAssembly.');
+	}
 	const rgbaFrames = flattenRgbaFrames(
 		options.frames,
 		frameByteSize,
@@ -1189,7 +1207,7 @@ function encodeRgbaGifFramesLocalJavascript(
 		writer.addFrame(0, 0, width, height, indexed, {
 			palette,
 			delay: frameDelay(delays, frameIndex),
-			disposal: 2,
+			disposal: transparentIndex === null ? 3 : 2,
 			...(transparentIndex === null ? {} : { transparent: transparentIndex }),
 		});
 	}

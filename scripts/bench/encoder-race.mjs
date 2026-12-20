@@ -318,7 +318,9 @@ await withTemporaryDirectory("wtfgif-encoder-race-", async (temporary) => {
 			await Promise.all(
 				implementations.map(async (implementation) => [
 					implementation.id,
-					await packageVersion(implementation.packageName),
+					implementation.id === "omggif"
+						? `${await packageVersion("image-q")} + ${await packageVersion("omggif")}`
+						: await packageVersion(implementation.packageName),
 				]),
 			),
 		);

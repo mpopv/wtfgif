@@ -278,3 +278,182 @@ pub(crate) fn mapped_quality_pixel<const BITS: usize, const HAS_TRANSPARENT: boo
         unsafe { *histogram_to_palette.add(index) }
     }
 }
+
+/// Difference in squared distance between a candidate and the seed, minimized
+/// over one channel of the cell. The difference is linear in the query, so a
+/// minimum is attained at one of the two endpoints.
+#[inline(always)]
+fn axis_margin(center2: i32, span: i32, candidate: i32, seed: i32) -> i32 {
+    let delta = candidate - seed;
+    delta * (candidate + seed - center2) - span * delta.abs()
+}
+
+#[inline(always)]
+fn axis_gap(lo: i32, span: i32, min: u8, max: u8) -> i32 {
+    (lo - i32::from(max)).max(i32::from(min) - lo - span).max(0)
+}
+
+/// Cache only colors that can be closer than the cell's initial choice. A
+/// rejected color cannot improve any pixel in this cell, even on its edges.
+#[inline(never)]
+fn collect_cell_candidates(
+    packed: u32,
+    span: i32,
+    seed: u8,
+    palette: &[u32],
+    tree: &PaletteKdTree,
+    out: &mut Vec<u32>,
+) {
+    let seed_color = palette[usize::from(seed)];
+    let sr = (seed_color >> 16) as i32;
+    let sg = ((seed_color >> 8) & 255) as i32;
+    let sb = (seed_color & 255) as i32;
+    let r = i32::from(packed as u8) & !span;
+    let g = i32::from((packed >> 8) as u8) & !span;
+    let b = i32::from((packed >> 16) as u8) & !span;
+    let far = |lo: i32, v: i32| (v - lo).max(lo + span - v);
+    let bound = far(r, sr).pow(2) + far(g, sg).pow(2) + far(b, sb).pow(2);
+    out.push((seed_color << 8) | u32::from(seed));
+    let mut pos = 0;
+    while pos < tree.nodes.len() {
+        let node = &tree.nodes[pos];
+        let dr = axis_gap(r, span, node.min_red, node.max_red);
+        let dg = axis_gap(g, span, node.min_green, node.max_green);
+        let db = axis_gap(b, span, node.min_blue, node.max_blue);
+        if dr * dr + dg * dg + db * db > bound {
+            pos = usize::from(node.escape);
+            continue;
+        }
+        let margin = axis_margin(2 * r + span, span, i32::from(node.red), sr)
+            + axis_margin(2 * g + span, span, i32::from(node.green), sg)
+            + axis_margin(2 * b + span, span, i32::from(node.blue), sb);
+        if margin < 0 || (margin == 0 && node.palette_index < seed) {
+            out.push(
+                (palette[usize::from(node.palette_index)] << 8) | u32::from(node.palette_index),
+            );
+        }
+        pos += 1;
+    }
+}
+
+/// A complete RGB grid has an independent nearest entry on each axis.
+/// Verify the palette itself because a grid histogram can contain off-grid
+/// colors and the planner can pad unused entries with the last color.
+fn grid_channel_tables(mut palette: &[u32]) -> Option<[[u8; 256]; 3]> {
+    while palette.len() > 1 && palette.last() == palette.get(palette.len() - 2) {
+        palette = &palette[..palette.len() - 1];
+    }
+    let prefix = |shift: u32| {
+        palette
+            .iter()
+            .take_while(|&&c| c >> shift == palette[0] >> shift)
+            .count()
+    };
+    let row = prefix(8);
+    let plane = prefix(16);
+    if !plane.is_multiple_of(row) || !palette.len().is_multiple_of(plane) {
+        return None;
+    }
+    for (i, &color) in palette.iter().enumerate() {
+        let red = palette[i / plane * plane] & 0xff0000;
+        let green = palette[i % plane / row * row] & 0xff00;
+        let blue = palette[i % row] & 255;
+        if color != red | green | blue {
+            return None;
+        }
+    }
+    let mut tables = [[0u8; 256]; 3];
+    for (table, (shift, stride, limit)) in
+        tables
+            .iter_mut()
+            .zip([(16, plane, palette.len()), (8, row, plane), (0, 1, row)])
+    {
+        let channel = |i: usize| ((palette[i] >> shift) & 255) as usize;
+        let mut start = 0;
+        for i in (stride..limit).step_by(stride) {
+            let previous = channel(i - stride);
+            let next = channel(i);
+            if next <= previous {
+                return None;
+            }
+            // A midpoint tie belongs to the lower palette index.
+            let end = (previous + next) / 2 + 1;
+            table[start..end].fill((i - stride) as u8);
+            start = end;
+        }
+        table[start..].fill((limit - stride) as u8);
+    }
+    Some(tables)
+}
+
+#[inline(never)]
+pub(crate) fn map_nearest_colors(
+    rgba: &[u8],
+    threshold: u8,
+    transparent: u8,
+    bits: usize,
+    seeds: &[u8],
+    palette: &[u32],
+    indexed: &mut [u8],
+) {
+    if palette.len() < 2 {
+        for (out, pixel) in indexed.iter_mut().zip(rgba.chunks_exact(4)) {
+            *out = if pixel[3] < threshold { transparent } else { 0 };
+        }
+        return;
+    }
+    if let Some([red, green, blue]) = grid_channel_tables(palette) {
+        for (out, p) in indexed.iter_mut().zip(rgba.chunks_exact(4)) {
+            *out = if p[3] < threshold {
+                transparent
+            } else {
+                red[usize::from(p[0])] + green[usize::from(p[1])] + blue[usize::from(p[2])]
+            };
+        }
+        return;
+    }
+    let tree = PaletteKdTree::new(palette);
+    let mut ranges = vec![(0u32, 0u32); 1 << (bits * 3)];
+    let mut colors = Vec::with_capacity(4096);
+    let span = (1 << (8 - bits)) - 1;
+    // Store the index in the high byte. Skip cache hits on the empty marker,
+    // which can also represent white at palette index 255.
+    let mut cache = vec![u32::MAX; 8192];
+    for (out, pixel) in indexed.iter_mut().zip(rgba.chunks_exact(4)) {
+        let [r, g, b, a] = <[u8; 4]>::try_from(pixel).unwrap();
+        if a < threshold {
+            *out = transparent;
+            continue;
+        }
+        let rgb = u32::from_le_bytes([r, g, b, 0]);
+        let slot = &mut cache[(rgb.wrapping_mul(2_654_435_761) >> 19) as usize];
+        if *slot & 0x00ff_ffff == rgb && *slot != u32::MAX {
+            *out = (*slot >> 24) as u8;
+            continue;
+        }
+        let cell = if bits == 4 {
+            quality_histogram_index_packed::<4>(rgb)
+        } else {
+            quality_histogram_index_packed::<5>(rgb)
+        };
+        let range = &mut ranges[cell];
+        if range.1 == 0 {
+            range.0 = colors.len() as u32;
+            collect_cell_candidates(rgb, span, seeds[cell], palette, &tree, &mut colors);
+            range.1 = colors.len() as u32;
+        }
+        let candidates = &colors[range.0 as usize..range.1 as usize];
+        let index = if candidates.len() == 1 {
+            candidates[0] as u8
+        } else {
+            let mut best = u32::MAX;
+            for &candidate in candidates {
+                let d = palette_color_distance(candidate >> 8, r, g, b);
+                best = best.min((d << 8) | (candidate & 255));
+            }
+            best as u8
+        };
+        *slot = rgb | (u32::from(index) << 24);
+        *out = index;
+    }
+}

@@ -127,6 +127,32 @@ export function receiptEnvironment(runtimes) {
 		node: process.version,
 		cpu: cpus()[0]?.model ?? "unknown",
 		packageVersion: packageJson.version,
+		libraries: Object.fromEntries(
+			[
+				"@ffmpeg/core",
+				"@imagemagick/magick-wasm",
+				"gif-encoder-2",
+				"gif.js",
+				"gif.js.optimized",
+				"gifenc",
+				"gifencoder",
+				"gifski-wasm",
+				"image-q",
+				"modern-gif",
+				"omggif",
+				"sharp",
+				"ssim.js",
+				"wasm-vips",
+			].map((name) => [
+				name,
+				JSON.parse(
+					readFileSync(
+						join(root, "node_modules", name, "package.json"),
+						"utf8",
+					),
+				).version,
+			]),
+		),
 		commit: git("rev-parse", "HEAD"),
 		// Receipts are outputs; one benchmark writing its receipt must not mark
 		// the next one, run from the same commit, as dirty.

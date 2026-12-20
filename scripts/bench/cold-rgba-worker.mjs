@@ -79,7 +79,7 @@ let output;
 let imported = 0;
 let initialized = 0;
 if (implementation === "baseline") {
-	const [{ GifWriter }, { default: ImageQ }] = await Promise.all([
+	const [{ GifWriter }, ImageQ] = await Promise.all([
 		import("omggif"),
 		import("image-q"),
 	]);

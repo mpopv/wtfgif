@@ -27,6 +27,8 @@ if (!value) throw new Error(`Unknown corpus fixture: ${fixtureId}`);
 const implementations = [
 	"wtfgif",
 	"wtfgif-smallest",
+	"wtfgif-nearest",
+	"wtfgif-local",
 	"image-q-rgbquant+omggif",
 	"gifenc",
 	"modern-gif",
@@ -56,7 +58,24 @@ const results = benchmarkFixture({
 
 // A result is on the frontier when no other result is both at least as fast
 // and at least as small, and strictly better in one of the two.
+const exactPlayback = (row) =>
+	row.quality.alphaAgreementPercent === 100 &&
+	row.quality.delaysExact &&
+	row.quality.loopCount === value.loop;
+const psnr = (row) => row.quality.psnrDb ?? Number.POSITIVE_INFINITY;
 for (const row of results) {
+	row.qualityParetoOptimal =
+		exactPlayback(row) &&
+		!results.some(
+			(other) =>
+				exactPlayback(other) &&
+				other.medianMs <= row.medianMs &&
+				other.bytes <= row.bytes &&
+				psnr(other) >= psnr(row) &&
+				(other.medianMs < row.medianMs ||
+					other.bytes < row.bytes ||
+					psnr(other) > psnr(row)),
+		);
 	row.paretoOptimal = !results.some(
 		(other) =>
 			other !== row &&

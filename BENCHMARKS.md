@@ -6,6 +6,11 @@ Run the Node.js benchmarks with the following command.
 npm run bench
 ```
 
+The current results use a local source build. The
+[encoder experiments](docs/encoder-experiments.md) compare each change with
+the published 3.4.0 package. The older measurements below keep their original
+software versions.
+
 ## Representative corpus
 
 The test uses ten animations. It compares the two wtfgif modes with
@@ -20,8 +25,9 @@ The sharp adapter applies this threshold inside the timed call.
 Each sample runs in a fresh Node.js process. The test changes the order of
 the encoders between samples. Each process loads and initializes one encoder.
 During initialization, sharp encodes a fixed 2×2 animation. This starts
-the libvips GIF writer and worker threads. wtfgif reserves a 4 MiB input buffer
-and encodes fixed test images. It uses no pixels from the test set for this step.
+the libvips GIF writer and worker threads. The default wtfgif encoder
+reserves a 4 MiB input buffer and encodes fixed test images. It uses no
+pixels from the test set for this step.
 
 After input allocation, the test fills 64 MiB of unrelated memory and yields
 for one event loop turn. The encode timer starts before wtfgif copies the
@@ -202,7 +208,7 @@ Run `npm run bench:pareto` to measure it and `npm run bench:charts` to render
 [`docs/encoder-pareto.svg`](docs/encoder-pareto.svg).
 <!-- benchmark:pareto-receipt:end -->
 
-## Startup in 3.4.0
+## Startup in 3.4.0 (historical)
 
 This separate test compares the published 3.3.1 package with the 3.4.0 build
 at `641e25d`. It uses `wtfgif/encode` on an Apple M3 Pro with Node.js 22.23.4.
@@ -404,7 +410,7 @@ same complete-GIF SHA-256 hash.
 Destination-view caching, validation/copy fusion, offset accumulation, and a
 two-frame unroll measured neutral or regressed on repeat, so none are retained.
 
-## Runtime preparation and cold-cache check
+## Runtime preparation and cold-cache check (historical)
 
 The fixed mixed-alpha preparation now runs four times during explicit startup.
 Against the same Wasm with one call, 100 paired fresh processes after 64 MiB
@@ -462,8 +468,11 @@ npm run test:bundled-browser
 npm run fuzz:smoke
 ```
 
-The independent tests compare the scalar and SIMD output bytes for each
-animation. They decode the results with omggif and Sharp/libvips. Chromium,
+The independent tests use ten animations and two extra compression inputs.
+They compare scalar and SIMD output for global palettes, nearest colors and
+local palettes. They also compare the decoded pixels in both compression modes.
+The decoders are omggif and Sharp/libvips. The browser tests use both global
+and local palettes. Chromium,
 Firefox, and WebKit display the first frame. Engines with WebCodecs
 `ImageDecoder` also decode every frame. In this run, Chromium and Firefox
 supported this check. The Vite test runs both package entry points in

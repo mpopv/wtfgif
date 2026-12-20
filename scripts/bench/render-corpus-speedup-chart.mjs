@@ -115,7 +115,7 @@ export function renderCorpusSpeedupChart(receipt) {
 
 	elements.push(
 		`<text x="40" y="${height - 49}" font-size="12" fill="#687780">Latency includes palette creation, mapping, LZW, and GIF assembly · every output has exact shape, timing, and binary alpha · sharp may use a palette per frame.</text>`,
-		`<text x="40" y="${height - 27}" font-size="12" fill="#687780">${escapeXml(`${receipt.environment.cpu} · Node ${receipt.environment.node} · wtfgif ${receipt.environment.packageVersion} · no known palette, source cache, or reused result`)}</text>`,
+		`<text x="40" y="${height - 27}" font-size="12" fill="#687780">${escapeXml(`${receipt.environment.cpu} · Node ${receipt.environment.node} · wtfgif source ${receipt.environment.commit.slice(0, 7)} · no known palette, source cache, or reused result`)}</text>`,
 		"</g>",
 		"</svg>",
 	);

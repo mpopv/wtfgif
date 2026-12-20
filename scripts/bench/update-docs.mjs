@@ -88,7 +88,7 @@ PSNR than wtfgif on ${values.nativeHigherPsnr} of the ${values.rows.length} anim
 
 The tests ran on an ${receipt.environment.cpu} with Node.js ${receipt.environment.node.replace(/^v/, "")}.
 Each encoder used ${receipt.benchmark.processesPerImplementation} fresh processes per animation.
-See [the samples](benchmarks/corpus.json) for wtfgif ${receipt.environment.packageVersion} at \`${receipt.environment.commit.slice(0, 7)}\`.`;
+See [the samples](benchmarks/corpus.json) for the wtfgif source at \`${receipt.environment.commit.slice(0, 7)}\`.`;
 }
 
 function readmeStartup(receipt) {
@@ -114,7 +114,7 @@ function corpusReceipt(receipt) {
 			`| ${row.fixture.label} | ${formatPsnr(row)} | ${formatPsnr(row.javascript)} | ${formatPsnr(row.native)} | ${row.quality.ssimBlackComposite.toFixed(4)} | ${row.javascript.quality.ssimBlackComposite.toFixed(4)} | ${row.native.quality.ssimBlackComposite.toFixed(4)} |`,
 	);
 	const { javascriptSpeed, javascriptSize, nativeSpeed, nativeSize } = values;
-	return `The benchmark used package version ${receipt.environment.packageVersion} at commit
+	return `The benchmark used the wtfgif source at commit
 \`${receipt.environment.commit}\`${receipt.environment.dirty ? " with local changes" : ""}.
 The benchmark command rebuilds both scalar and SIMD quality Wasm before bundling.
 
@@ -172,7 +172,7 @@ source-relative RGB quality for every encoder. "Lossless" means every
 source-opaque RGB pixel survived palette mapping exactly. All outputs must have
 the specified dimensions, delays, loop count, and binary alpha.
 
-The JavaScript baseline uses image-q \`rgbquant\` palette generation and
+The JavaScript baseline uses image-q ${receipt.environment.libraries["image-q"]} \`rgbquant\` palette generation and
 nearest-color mapping followed by omggif LZW. The native baseline is sharp
 ${receipt.environment.runtimes["sharp-effort1"]?.sharp ?? ""} with libvips ${receipt.environment.runtimes["sharp-effort1"]?.vips ?? ""} at \`gif({ effort: 1, dither: 0 })\`, its
 fastest setting, without dithering to match wtfgif. sharp receives RGBA with
@@ -230,8 +230,7 @@ function readmePareto(receipt) {
 	return `The chart compares ${rows.length} encoder configurations in Node.js on the same MakeEmoji animation.
 ${transparency}
 The frontier includes ${list(frontier.map((row) => row.label))}.
-No other measured configuration was both faster and smaller. Labels give RGB
-PSNR, since size alone does not show palette quality. Each median uses ${receipt.benchmark.processesPerImplementation} fresh processes per
+The [results table](BENCHMARKS.md#speed-against-file-size) also shows which configurations are on the frontier when RGB PSNR is a third criterion. Each median uses ${receipt.benchmark.processesPerImplementation} fresh processes per
 encoder. See [\`benchmarks/pareto.json\`](benchmarks/pareto.json). gif.js
 needs browser workers, so it appears only in the Chrome comparison below.`;
 }
@@ -240,24 +239,32 @@ function paretoReceipt(receipt) {
 	const rows = paretoRows(receipt);
 	const table = rows.map(
 		(row) =>
-			`| ${row.paretoOptimal ? `**${row.label}**` : row.label} | ${row.medianMs.toFixed(3)} ms | ${row.bytes.toLocaleString("en-US")} | ${formatPsnr(row)} | ${row.quality.ssimBlackComposite.toFixed(4)} | ${Number((row.quality.alphaAgreementPercent ?? 100).toFixed(2))}% | ${row.paretoOptimal ? "yes" : ""} |`,
+			`| ${row.paretoOptimal ? `**${row.label}**` : row.label} | ${row.medianMs.toFixed(3)} ms | ${row.bytes.toLocaleString("en-US")} | ${formatPsnr(row)} | ${row.quality.ssimBlackComposite.toFixed(4)} | ${Number((row.quality.alphaAgreementPercent ?? 100).toFixed(2))}% | ${row.paretoOptimal ? "yes" : ""} | ${row.qualityParetoOptimal ? "yes" : ""} |`,
 	);
 	const configurations = receipt.implementations.map(
 		(value) => `- **${value.label}**: ${value.configuration}.`,
 	);
-	return `The receipt records wtfgif ${receipt.environment.packageVersion} at ${receipt.environment.dirty ? "dirty" : "clean"} commit
+	return `The receipt records wtfgif source at ${receipt.environment.dirty ? "dirty" : "clean"} commit
 \`${receipt.environment.commit}\` and uses the corpus timing boundary above: one
 first encode of the ${receipt.fixture.label} (${receipt.fixture.width}×${receipt.fixture.height}×${receipt.fixture.frameCount}) per fresh Node process,
 ${receipt.benchmark.processesPerImplementation} processes per configuration.
 
-| Configuration | Median | Bytes | PSNR | SSIM | Alpha match | Frontier |
-| --- | ---: | ---: | ---: | ---: | ---: | :---: |
+| Configuration | Median | Bytes | PSNR | SSIM | Alpha match | Time and size | Time, size and PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: |
 ${table.join("\n")}
 
 ${configurations.join("\n")}
 
-A configuration is on the frontier when no other is at least as fast and at
-least as small, and strictly better in one of them. Libraries without an
+The chart shows the frontier for time and size. The last column adds RGB PSNR.
+It includes only files with correct transparency, delays and loop count.
+A result is on a frontier if no other result matches or improves all its
+measurements and improves at least one of them.
+
+The test used ${Object.entries(receipt.environment.libraries)
+		.map(([name, version]) => `\`${name}@${version}\``)
+		.join(", ")}.
+
+Libraries without an
 alpha-threshold option receive alpha already thresholded inside their timed
 call. For gif-encoder-2 and gifencoder, we set a color key and keep the binary alpha.
 The external Wasm libraries and sharp encode a fixed 2×2 animation during initialization.
@@ -297,21 +304,18 @@ and wrote ${formatKilobytes(smallest)}–${formatKilobytes(largest)}. Each media
 per encoder. See [\`benchmarks/encoder-race.json\`](benchmarks/encoder-race.json).`;
 }
 
-function browserVersion(row) {
-	return row.id === "omggif" ? `2.1.2 + ${row.version}` : row.version;
-}
-
 function browserReceipt(receipt) {
 	const rows = sortedRaceRows(receipt);
 	const wtfgif = rows.find((row) => row.id === "wtfgif");
 	const tableRows = rows.map((row) => {
 		const ours = row.id.startsWith("wtfgif");
 		const name = ours ? `**${row.label}**` : row.label;
+		const version = ours ? receipt.environment.commit.slice(0, 7) : row.version;
 		const median = ours
 			? `**${row.medianMs.toFixed(3)} ms**`
 			: `${row.medianMs.toFixed(3)} ms`;
 		const advantage = ours ? "—" : `**${row.slowerThanWtfgif.toFixed(2)}×**`;
-		return `| ${name} | ${browserVersion(row)} | ${median} | ${advantage} | ${row.bytes.toLocaleString("en-US")} | ${row.psnrDb.toFixed(2)} dB | ${Number(row.alphaAccuracyPercent.toFixed(2))}% |`;
+		return `| ${name} | ${version} | ${median} | ${advantage} | ${row.bytes.toLocaleString("en-US")} | ${row.psnrDb.toFixed(2)} dB | ${Number(row.alphaAccuracyPercent.toFixed(2))}% |`;
 	});
 	return `The timer measures the public API call until the GIF is ready. The gif.js and
 gif.js.optimized APIs create workers when \`render()\` begins, so worker creation
@@ -324,7 +328,7 @@ each encoder's emitted GIF size, relative slowdown, PSNR, and alpha agreement.
 ${tableRows.join("\n")}
 
 The test used ${receipt.environment.browser} on an ${receipt.environment.cpu}.
-The browser receipt records wtfgif ${receipt.environment.packageVersion} at ${receipt.environment.dirty ? "dirty" : "clean"} commit
+The browser receipt records wtfgif source at ${receipt.environment.dirty ? "dirty" : "clean"} commit
 \`${receipt.environment.commit}\`, together with the package-lock
 hash and complete runtime environment. wtfgif's median is ${wtfgif.medianMs.toFixed(3)} ms.
 

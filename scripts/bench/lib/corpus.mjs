@@ -378,6 +378,42 @@ export function loadBenchmarkCorpus({ includeStress = false } = {}) {
 	return corpus;
 }
 
+// These inputs isolate two decisions that the representative corpus rarely
+// exercises. Keep them out of the ten-input aggregate.
+export function compressionProbes() {
+	let state = 0x733da4cb;
+	return [
+		generatedFixture({
+			id: "uniform-noise",
+			label: "Uniform noise with 256 colors",
+			category: "incompressible",
+			width: 256,
+			height: 256,
+			frameCount: 4,
+			draw() {
+				state = xorshift32(state);
+				const v = state >>> 24;
+				return [v, v, v, 255];
+			},
+		}),
+		generatedFixture({
+			id: "blinking-overlay",
+			label: "Blinking overlay on a patterned background",
+			category: "restore-previous",
+			width: 128,
+			height: 128,
+			frameCount: 9,
+			draw(x, y, frame) {
+				if (frame % 2 && x >= 24 && x < 104 && y >= 24 && y < 104) {
+					return [255, 32, 0, 255];
+				}
+				const value = (x * 71 + y * 29 + x * y) & 127;
+				return [value, 255 - value, value * 2, 255];
+			},
+		}),
+	];
+}
+
 export function corpusManifestEntry(value) {
 	return {
 		id: value.id,

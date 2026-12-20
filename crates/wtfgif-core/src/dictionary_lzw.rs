@@ -12,13 +12,16 @@ const LAST_CODE: u32 = 4095;
 
 /// Append one image-data block coded with full-dictionary LZW: the minimum
 /// code size, sub-blocks, and the block terminator. `table` holds at least
-/// `DICTIONARY_SLOTS` entries of scratch.
+/// `DICTIONARY_SLOTS` entries of scratch. When a literal stream is also
+/// available, a full dictionary can prove this image has already lost.
+/// Return false in that case and leave the output unchanged.
 pub(crate) fn write_dictionary_lzw_image(
     output: &mut Vec<u8>,
     pixels: &[u8],
     minimum_code_size: u8,
     table: &mut [u32],
-) {
+    compare_literal: bool,
+) -> bool {
     debug_assert!((2..=8).contains(&minimum_code_size));
     debug_assert!(table.len() >= DICTIONARY_SLOTS);
     debug_assert!(!pixels.is_empty());
@@ -56,6 +59,7 @@ pub(crate) fn write_dictionary_lzw_image(
         position += bytes as usize;
         bits >>= bytes * 8;
         bit_count &= 7;
+        position
     };
 
     table.fill(0);
@@ -88,7 +92,13 @@ pub(crate) fn write_dictionary_lzw_image(
                 width += 1;
             }
         } else {
-            emit(clear, width);
+            let raw = emit(clear, width) - start;
+            // Check only at a dictionary reset. Complete bytes cannot be
+            // retracted, and the same framing applies to both streams.
+            if compare_literal && exceeds_literal(raw, pixels.len(), minimum_code_size) {
+                output.pop();
+                return false;
+            }
             table.fill(0);
             next = first_entry;
             width = u32::from(minimum_code_size) + 1;
@@ -101,6 +111,13 @@ pub(crate) fn write_dictionary_lzw_image(
         position += 1;
     }
     frame_sub_blocks(output, start, position - start);
+    true
+}
+
+#[inline(never)]
+fn exceeds_literal(raw: usize, pixel_count: usize, minimum_code_size: u8) -> bool {
+    let limit = super::literal_lzw_block_size(pixel_count, minimum_code_size).unwrap_or(usize::MAX);
+    raw + raw.div_ceil(255) + 2 > limit
 }
 
 /// Split the raw code stream written at `output[start..start + raw_length]`

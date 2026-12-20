@@ -189,7 +189,7 @@ pub(crate) fn encode_rgba_gif_advanced_inner_with_output(
 ) -> Result<Vec<u8>, String> {
     validate_rgba_stream(rgba_stream, width, height, frame_count, delays, loop_count)?;
 
-    if palette_mode == RgbaPaletteMode::Local {
+    if let RgbaPaletteMode::Local { smallest } = palette_mode {
         if !palette_rgb.is_empty() {
             return Err(
                 "Local palette mode cannot use a caller-supplied global palette".to_string(),
@@ -207,6 +207,8 @@ pub(crate) fn encode_rgba_gif_advanced_inner_with_output(
             loop_count,
             alpha_threshold,
             quantization,
+            smallest,
+            output,
         );
     }
 
@@ -264,6 +266,7 @@ pub(crate) fn encode_rgba_gif_advanced_inner_with_output(
         CompactOptions {
             independent_frames: !deltas,
             smallest: false,
+            nearest: false,
         },
     );
     recycle_quantized_indexed(indexed);
@@ -342,33 +345,56 @@ pub(crate) fn encode_quality_plan_compact(
     } = plan;
     let frame_len = usize::from(width) * usize::from(height);
     let mut indexed = take_quantized_indexed(frame_len * frame_count);
-    let (threshold, transparent) = (alpha_threshold, transparent_index.unwrap_or(0));
-    for frame in 0..frame_count {
-        let (done, rest) = indexed.split_at_mut(frame * frame_len);
-        let out = &mut rest[..frame_len];
-        let rgba = &rgba_stream[frame * frame_len * 4..(frame + 1) * frame_len * 4];
-        // Each frame may copy unchanged groups from the frame before it.
-        let previous = (frame > 0).then(|| {
-            (
-                &rgba_stream[(frame - 1) * frame_len * 4..frame * frame_len * 4],
-                &done[(frame - 1) * frame_len..],
-            )
-        });
-        let table = &histogram_to_palette;
-        match (mapping_bits, transparent_index.is_some()) {
-            (4, false) => {
-                map_quality_frame::<4, false>(rgba, previous, threshold, transparent, table, out)
+    if options.nearest {
+        let opaque = &palette[..transparent_index.map_or(palette.len(), usize::from)];
+        map_nearest_colors(
+            rgba_stream,
+            alpha_threshold,
+            transparent_index.unwrap_or(0),
+            mapping_bits,
+            &histogram_to_palette,
+            opaque,
+            &mut indexed,
+        );
+    } else {
+        let (threshold, transparent) = (alpha_threshold, transparent_index.unwrap_or(0));
+        for frame in 0..frame_count {
+            let (done, rest) = indexed.split_at_mut(frame * frame_len);
+            let out = &mut rest[..frame_len];
+            let rgba = &rgba_stream[frame * frame_len * 4..(frame + 1) * frame_len * 4];
+            // Each frame may copy unchanged groups from the frame before it.
+            let previous = (frame > 0).then(|| {
+                (
+                    &rgba_stream[(frame - 1) * frame_len * 4..frame * frame_len * 4],
+                    &done[(frame - 1) * frame_len..],
+                )
+            });
+            let table = &histogram_to_palette;
+            match (mapping_bits, transparent_index.is_some()) {
+                (4, false) => map_quality_frame::<4, false>(
+                    rgba,
+                    previous,
+                    threshold,
+                    transparent,
+                    table,
+                    out,
+                ),
+                (4, true) => {
+                    map_quality_frame::<4, true>(rgba, previous, threshold, transparent, table, out)
+                }
+                (5, false) => map_quality_frame::<5, false>(
+                    rgba,
+                    previous,
+                    threshold,
+                    transparent,
+                    table,
+                    out,
+                ),
+                (5, true) => {
+                    map_quality_frame::<5, true>(rgba, previous, threshold, transparent, table, out)
+                }
+                _ => unreachable!("unsupported quality histogram precision"),
             }
-            (4, true) => {
-                map_quality_frame::<4, true>(rgba, previous, threshold, transparent, table, out)
-            }
-            (5, false) => {
-                map_quality_frame::<5, false>(rgba, previous, threshold, transparent, table, out)
-            }
-            (5, true) => {
-                map_quality_frame::<5, true>(rgba, previous, threshold, transparent, table, out)
-            }
-            _ => unreachable!("unsupported quality histogram precision"),
         }
     }
     recycle_quality_histogram_to_palette(histogram_to_palette);
@@ -830,6 +856,8 @@ pub(crate) fn encode_rgba_local_palette_gif_inner(
     loop_count: i32,
     alpha_threshold: u8,
     quantization: RgbaQuantization,
+    smallest: bool,
+    mut output: Vec<u8>,
 ) -> Result<Vec<u8>, String> {
     let frame_pixels = usize::from(width)
         .checked_mul(usize::from(height))
@@ -837,9 +865,14 @@ pub(crate) fn encode_rgba_local_palette_gif_inner(
     let frame_bytes = frame_pixels
         .checked_mul(4)
         .ok_or_else(|| "RGBA frame size overflow".to_string())?;
-    let mut output = Vec::with_capacity(
-        13 + 20 + frame_count.saturating_mul(frame_pixels.saturating_mul(2) + 800) + 1,
-    );
+    // Reuse the output from the previous call. Each frame needs a header,
+    // up to 256 palette entries, and at most one literal image.
+    let capacity = (18 + 3 * 256 + literal_lzw_block_size(frame_pixels, 8)?)
+        .checked_mul(frame_count)
+        .and_then(|frames| frames.checked_add(13 + 19 + 1))
+        .ok_or_else(|| "Encoded GIF size overflow".to_string())?;
+    output.clear();
+    output.reserve(capacity);
     output.extend_from_slice(b"GIF89a");
     push_u16_le(&mut output, width);
     push_u16_le(&mut output, height);
@@ -860,8 +893,13 @@ pub(crate) fn encode_rgba_local_palette_gif_inner(
             color_count,
         );
         let min_code_size = (log2_pow2(color_count) as u8).max(2);
-        let result =
-            encode_indexed_literal_lzw_direct_to(&mut output, &indexed, min_code_size, color_count);
+        let result = compact::write_local_palette_image(
+            &mut output,
+            &indexed,
+            min_code_size,
+            color_count,
+            smallest,
+        );
         recycle_quantized_indexed(indexed);
         result?;
     }
@@ -878,16 +916,14 @@ pub(crate) fn write_local_palette_frame_header(
     palette: &[u32],
     color_count: usize,
 ) {
-    output.extend_from_slice(&[
-        0x21,
-        0xf9,
-        0x04,
-        (if transparent_index.is_some() {
-            0x01
-        } else {
-            0x00
-        }) | (2 << 2),
-    ]);
+    // An opaque local palette has no transparent background index. Restore
+    // the previous canvas so the next frame can show transparent pixels.
+    let flags = if transparent_index.is_some() {
+        (2 << 2) | 1
+    } else {
+        3 << 2
+    };
+    output.extend_from_slice(&[0x21, 0xf9, 0x04, flags]);
     push_u16_le(output, delay);
     output.push(transparent_index.unwrap_or(0));
     output.push(0);

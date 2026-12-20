@@ -43,6 +43,7 @@ pub fn fuzz_encode(data: &[u8]) {
         CompactOptions {
             independent_frames,
             smallest: false,
+            nearest: false,
         },
         Vec::new(),
     )
@@ -90,6 +91,7 @@ pub fn fuzz_roundtrip(data: &[u8]) {
     let independent_frames = data[1] & 0x80 != 0;
     let frame_count = usize::from(data[2] % 4 + 1);
     let limited_colors = data[2] & 0x04 != 0;
+    let nearest = data[2] & 0x40 != 0;
     let per_frame_delays = data[2] & 0x80 != 0;
     let alpha_threshold = data[3];
     let loop_count = if data[4] == 255 {
@@ -142,6 +144,7 @@ pub fn fuzz_roundtrip(data: &[u8]) {
         CompactOptions {
             independent_frames,
             smallest: false,
+            nearest,
         },
         Vec::new(),
     )
@@ -172,6 +175,7 @@ pub fn fuzz_roundtrip(data: &[u8]) {
         CompactOptions {
             independent_frames,
             smallest: true,
+            nearest,
         },
         Vec::new(),
     )

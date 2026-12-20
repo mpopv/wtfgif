@@ -583,7 +583,7 @@ describe("GifWriter encoding utilities", () => {
 			expect(decoded).toStrictEqual(
 				frames.subarray(frame * frameBytes, (frame + 1) * frameBytes),
 			);
-			expect(reader.frameInfo(frame).disposal).toBe(2);
+			expect(reader.frameInfo(frame).disposal).toBe(3);
 		}
 	});
 });

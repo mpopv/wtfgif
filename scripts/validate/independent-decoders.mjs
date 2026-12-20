@@ -3,6 +3,7 @@ import sharp from "sharp";
 import * as wtfgif from "../../dist/index.mjs";
 import {
 	ALPHA_THRESHOLD,
+	compressionProbes,
 	loadBenchmarkCorpus,
 	sha256,
 } from "../bench/lib/corpus.mjs";
@@ -21,8 +22,9 @@ const forbiddenExports = [
 	"encode_rgba_gif",
 ];
 
-function encode(value) {
+function encode(value, options) {
 	return wtfgif.encodeRgbaGifFrames({
+		...options,
 		alphaThreshold: ALPHA_THRESHOLD,
 		delay: value.delay,
 		delta: value.delta,
@@ -91,7 +93,12 @@ for (const module of [scalarWasm, simdWasm]) {
 	}
 }
 
-const corpus = loadBenchmarkCorpus();
+const corpus = [...loadBenchmarkCorpus(), ...compressionProbes()];
+const settings = [
+	["global", {}],
+	["nearest", { mapping: "nearest" }],
+	["local", { paletteMode: "local" }],
+];
 const encodedByVariant = new Map();
 for (const [variant, module] of [
 	["scalar", scalarWasm],
@@ -99,20 +106,31 @@ for (const [variant, module] of [
 ]) {
 	wtfgif.setWasmCoreModule(module);
 	for (const value of corpus) {
-		const bytes = encode(value);
-		validateAndMeasure(bytes, value, ALPHA_THRESHOLD);
-		const decoded = decodeCompositedGif(bytes);
-		await validateSharp(bytes, value, decoded.pixels);
-		encodedByVariant.set(`${variant}:${value.id}`, bytes);
+		for (const [name, options] of settings) {
+			const label = `${value.id}/${name}`;
+			const bytes = encode(value, { ...options, mode: "smallest" });
+			const fast = encode(value, { ...options, mode: "fastest" });
+			if (bytes.length > fast.length)
+				throw new Error(`${label} exceeded fastest mode size`);
+			validateAndMeasure(bytes, value, ALPHA_THRESHOLD);
+			const decoded = decodeCompositedGif(bytes);
+			assertBytesEqual(
+				decoded.pixels,
+				decodeCompositedGif(fast).pixels,
+				`${label} compression modes`,
+			);
+			await validateSharp(bytes, value, decoded.pixels);
+			if (variant === "scalar") encodedByVariant.set(label, bytes);
+			else
+				assertBytesEqual(
+					bytes,
+					encodedByVariant.get(label),
+					`${label} SIMD versus scalar output`,
+				);
+		}
 	}
 }
 
-for (const value of corpus) {
-	const scalar = encodedByVariant.get(`scalar:${value.id}`);
-	const simd = encodedByVariant.get(`simd:${value.id}`);
-	assertBytesEqual(simd, scalar, `${value.id} SIMD versus scalar output`);
-}
-
 console.log(
-	`Independent decoder conformance passed: ${corpus.length} fixtures x scalar/SIMD through omggif and Sharp/libvips (${sha256(Buffer.concat([...encodedByVariant.values()].map((bytes) => Buffer.from(bytes)))).slice(0, 16)})`,
+	`Independent decoder conformance passed: ${corpus.length} fixtures x ${settings.length} settings x scalar/SIMD through omggif and Sharp/libvips (${sha256(Buffer.concat([...encodedByVariant.values()].map((bytes) => Buffer.from(bytes)))).slice(0, 16)})`,
 );

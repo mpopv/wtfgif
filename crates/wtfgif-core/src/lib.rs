@@ -296,7 +296,7 @@ impl RgbaQuantization {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RgbaPaletteMode {
     Global,
-    Local,
+    Local { smallest: bool },
 }
 
 type IndexedPalette = (Vec<u32>, Vec<u8>, Option<u8>);
@@ -305,7 +305,8 @@ impl RgbaPaletteMode {
     fn from_u8(value: u8) -> Result<Self, String> {
         match value {
             0 => Ok(Self::Global),
-            1 => Ok(Self::Local),
+            1 => Ok(Self::Local { smallest: false }),
+            2 => Ok(Self::Local { smallest: true }),
             _ => Err("Invalid RGBA palette mode".to_string()),
         }
     }

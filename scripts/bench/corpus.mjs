@@ -37,6 +37,7 @@ const implementations = [
 const runtimes = {};
 
 const results = corpus.flatMap((value, fixtureIndex) => {
+	console.log(`Measuring ${value.id} (${fixtureIndex + 1}/${corpus.length})`);
 	const rows = benchmarkFixture({
 		value,
 		fixtureIndex,

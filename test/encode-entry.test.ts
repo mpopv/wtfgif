@@ -107,6 +107,7 @@ describe("encode-only quality entry", () => {
 				128,
 				false,
 				false,
+				false,
 			);
 			expect(prepareEncode).toHaveBeenNthCalledWith(
 				2,
@@ -119,8 +120,22 @@ describe("encode-only quality entry", () => {
 				128,
 				false,
 				false,
+				false,
 			);
-			expect(prepareEncode).toHaveBeenCalledTimes(23);
+			const frameArrayPasses = 16;
+			expect(prepareEncode).toHaveBeenCalledTimes(22 + frameArrayPasses);
+			expect(prepareEncode).toHaveBeenCalledWith(
+				128 * 128 * 8 * 4,
+				128,
+				128,
+				8,
+				0,
+				0,
+				128,
+				false,
+				true,
+				false,
+			);
 			expect(stableColors).toBe(3);
 			// The frame-array pass runs the default smallest mode.
 			expect(prepareEncode).toHaveBeenLastCalledWith(
@@ -133,6 +148,7 @@ describe("encode-only quality entry", () => {
 				128,
 				false,
 				true,
+				false,
 			);
 			expect(prepareLargeEncode).toHaveBeenCalledExactlyOnceWith(
 				1001 * 1000 * 4,
@@ -144,8 +160,9 @@ describe("encode-only quality entry", () => {
 				128,
 				false,
 				false,
+				false,
 			);
-			expect(prepareOutputPointer).toHaveBeenCalledTimes(2);
+			expect(prepareOutputPointer).toHaveBeenCalledTimes(1 + frameArrayPasses);
 			expect(reserve).toHaveBeenCalledExactlyOnceWith(4 * 1024 * 1024);
 			encodeRgbaGifFrames({
 				width: 2,
@@ -155,9 +172,9 @@ describe("encode-only quality entry", () => {
 				delay: 10,
 			});
 			expect(prepare).toHaveBeenCalledTimes(1);
-			expect(prepareEncode).toHaveBeenCalledTimes(24);
+			expect(prepareEncode).toHaveBeenCalledTimes(23 + frameArrayPasses);
 			expect(prepareLargeEncode).toHaveBeenCalledTimes(1);
-			expect(prepareOutputPointer).toHaveBeenCalledTimes(3);
+			expect(prepareOutputPointer).toHaveBeenCalledTimes(2 + frameArrayPasses);
 			expect(reserve).toHaveBeenCalledTimes(1);
 		} finally {
 			setWasmCoreModule(module);

@@ -12,7 +12,7 @@ import {
 	GifReader,
 	initializeWasmGlobally,
 } from "../src/index";
-import { expectGifSemanticsEqual } from "./helpers/gif";
+import { compositeFrames, expectGifSemanticsEqual } from "./helpers/gif";
 
 const makeEmoji = new Uint8Array(
 	readFileSync(join(__dirname, "rgba", "makeemoji-128x128x8.rgba")),
@@ -67,7 +67,25 @@ describe.each([
 					independentFrames,
 					mode: "smallest",
 				});
-				expectGifSemanticsEqual(smallest, fastest);
+				if (independentFrames) {
+					expectGifSemanticsEqual(smallest, fastest);
+				} else {
+					const actual = new OmggifReader(smallest);
+					const reference = new OmggifReader(fastest);
+					expect([actual.width, actual.height, actual.loopCount()]).toEqual([
+						width,
+						height,
+						base.loop,
+					]);
+					expect(compositeFrames(smallest)).toStrictEqual(
+						compositeFrames(fastest),
+					);
+					for (let i = 0; i < actual.numFrames(); i++) {
+						expect(actual.frameInfo(i).delay).toBe(
+							reference.frameInfo(i).delay,
+						);
+					}
+				}
 				expect(smallest.length).toBeLessThanOrEqual(fastest.length);
 				if (independentFrames) {
 					expect(compileGif(smallest).canReorderFrames).toBe(true);
@@ -105,6 +123,69 @@ describe.each([
 				mode: "tiny" as "smallest",
 			}),
 		).toThrow(/Mode must be "fastest" or "smallest"/);
+	});
+});
+
+describe("local palettes in WebAssembly", () => {
+	const options = {
+		width: 128,
+		height: 128,
+		frames: makeEmoji,
+		delay: [5, 7, 8, 9, 2, 4, 3, 6],
+		loop: 2,
+		paletteMode: "local",
+		backend: "wasm",
+	} as const;
+
+	test("uses dictionary compression only on request and keeps all frame data", () => {
+		const fastest = encodeGeneral({ ...options, mode: "fastest" });
+		const smallest = encodeGeneral({ ...options, mode: "smallest" });
+		expect(encodeGeneral(options)).toStrictEqual(fastest);
+		expect(smallest.length).toBeLessThan(fastest.length / 2);
+		expectGifSemanticsEqual(smallest, fastest);
+		expect(compileGif(smallest).canReorderFrames).toBe(true);
+	});
+
+	test.each(["fast", "exact"] as const)(
+		"preserves transparency and timing with %s quantization",
+		(quantization) => {
+			const frames = Uint8Array.of(
+				255,
+				0,
+				0,
+				255,
+				0,
+				0,
+				0,
+				0,
+				0,
+				0,
+				0,
+				0,
+				0,
+				255,
+				0,
+				255,
+			);
+			const input = {
+				...options,
+				width: 2,
+				height: 1,
+				frames,
+				quantization,
+				delay: [4, 8],
+			};
+			const fastest = encodeGeneral({ ...input, mode: "fastest" });
+			const smallest = encodeGeneral({ ...input, mode: "smallest" });
+			expectGifSemanticsEqual(smallest, fastest);
+			expect(smallest.length).toBeLessThanOrEqual(fastest.length);
+		},
+	);
+
+	test("rejects explicit smallest mode without the local Wasm encoder", () => {
+		expect(() =>
+			encodeGeneral({ ...options, mode: "smallest", backend: "javascript" }),
+		).toThrow(/require WebAssembly/);
 	});
 });
 

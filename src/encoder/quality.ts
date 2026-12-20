@@ -2,6 +2,7 @@ import type { WasmQualityCoreModule } from "../types";
 import {
 	checkedDimensions,
 	checkedFrameCount,
+	checkedMapping,
 	checkedU8,
 	checkedU16,
 } from "../utils/validate";
@@ -17,8 +18,6 @@ let scratchModule: WasmQualityCoreModule | null = null;
 let scratchMemory: WebAssembly.Memory | null = null;
 let scratchPointer = 0;
 let scratchCapacity = 0;
-const PREPARE_ENCODER_OPTIONS = {} as EncodeRgbaGifFramesOptions;
-const PREPARE_ENCODER_RESULT = new Uint8Array();
 const PREPARE_FRAME_ARRAY_OPTIONS: EncodeRgbaGifFramesOptions = {
 	width: 1,
 	height: 1,
@@ -47,15 +46,18 @@ export interface EncodeRgbaGifFramesOptions {
 	loop?: number | null;
 	alphaThreshold?: number;
 	/**
-	 * Write every frame as a complete, full-canvas image. By default, later
-	 * frames store only the rectangle that changed and leave unchanged pixels
-	 * transparent, which is smaller and decodes to the same animation. Set this
-	 * when frames will be reordered without decoding, for example with
-	 * `CompiledGif.reverseFrames()` or `boomerangFrames()`.
+	 * Write each frame as a full-canvas image for editing or reordering.
+	 * Otherwise, the encoder can crop transparent margins and reuse earlier frames.
 	 */
 	independentFrames?: boolean;
 	/** Optimize output size (`"smallest"`, the default) or encode time. */
 	mode?: GifEncodeMode;
+	/**
+	 * By default, pixels in each histogram cell share one palette entry.
+	 * Use "nearest" to minimize squared RGB error for each opaque pixel.
+	 * This takes more time and can increase the file size.
+	 */
+	mapping?: "cell" | "nearest";
 }
 
 export let encodeRgbaGifFrames: (
@@ -118,6 +120,7 @@ function prepareQualityEncoderRuntime(
 		DEFAULT_ALPHA_THRESHOLD,
 		false,
 		false,
+		false,
 	);
 
 	const tierPixels = new Uint32Array(
@@ -148,6 +151,7 @@ function prepareQualityEncoderRuntime(
 		DEFAULT_ALPHA_THRESHOLD,
 		false,
 		false,
+		false,
 	);
 	// Tier the ordinary leading-opaque mixed-alpha scanner separately from the
 	// clear-canvas scanner below. Both feeds are source-independent and the
@@ -161,6 +165,7 @@ function prepareQualityEncoderRuntime(
 		0,
 		0,
 		DEFAULT_ALPHA_THRESHOLD,
+		false,
 		false,
 		false,
 	);
@@ -178,11 +183,11 @@ function prepareQualityEncoderRuntime(
 		DEFAULT_ALPHA_THRESHOLD,
 		false,
 		false,
+		false,
 	);
 	fillHistogram(tierPixels, 2048, 0);
-	// Four source-independent calls consistently reach V8's faster optimized
-	// tier for the shared mixed/opaque planner without retaining image data.
-	// Fewer calls leave MakeEmoji/transparency slower; more calls are neutral.
+	// Prepare both compression methods on a full animation. A single
+	// pixel does not trigger optimized Wasm code for the dictionary.
 	for (let iteration = 0; iteration < 4; iteration += 1) {
 		module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
 			QUALITY_TIER_PIXEL_COUNT * 4,
@@ -193,6 +198,7 @@ function prepareQualityEncoderRuntime(
 			0,
 			DEFAULT_ALPHA_THRESHOLD,
 			false,
+			iteration === 0,
 			false,
 		);
 	}
@@ -213,6 +219,7 @@ function prepareQualityEncoderRuntime(
 			0,
 			0,
 			DEFAULT_ALPHA_THRESHOLD,
+			false,
 			false,
 			false,
 		);
@@ -242,6 +249,7 @@ function prepareQualityEncoderRuntime(
 			DEFAULT_ALPHA_THRESHOLD,
 			false,
 			false,
+			false,
 		);
 	}
 	// A transparent input with all 256 coarse cells exercises the exact
@@ -264,6 +272,7 @@ function prepareQualityEncoderRuntime(
 			0,
 			0,
 			DEFAULT_ALPHA_THRESHOLD,
+			false,
 			false,
 			false,
 		);
@@ -289,6 +298,7 @@ function prepareQualityEncoderRuntime(
 			0,
 			0,
 			DEFAULT_ALPHA_THRESHOLD,
+			false,
 			false,
 			false,
 		);
@@ -318,6 +328,7 @@ function prepareQualityEncoderRuntime(
 		DEFAULT_ALPHA_THRESHOLD,
 		false,
 		false,
+		false,
 	);
 }
 
@@ -344,6 +355,7 @@ export function prepareQualityWasmEncoderModule(
 			DEFAULT_ALPHA_THRESHOLD,
 			false,
 			false,
+			false,
 		);
 		module.gif_output_scratch_ptr();
 		scratchPointer = module.indexed_lzw_input_scratch_reserve(
@@ -351,15 +363,11 @@ export function prepareQualityWasmEncoderModule(
 		);
 		scratchCapacity = QUALITY_INITIAL_INPUT_CAPACITY;
 		prepareQualityEncoderRuntime(module, scratchMemory, scratchPointer);
-		// Compile the separate-frame validation and direct-to-Wasm copy path with
-		// fixed source-independent pixels. Image-stitching callers commonly hold
-		// one decoded RGBA array per frame; their first real call should not pay
-		// JavaScript compilation that the contiguous path already avoids.
-		encodeRgbaGifFramesPrepared(PREPARE_FRAME_ARRAY_OPTIONS);
-		// Compile the private JavaScript validation/dispatch function during the
-		// explicit initialization boundary. The sentinel exits before reading
-		// pixels, calling Wasm, or producing image-derived state.
-		encodeRgbaGifFramesPrepared(PREPARE_ENCODER_OPTIONS);
+		// Exercise JavaScript validation and the frame copy loop with fixed
+		// 1x1 frames. Sixteen calls reduced the time for small animations.
+		for (let pass = 0; pass < 16; pass++) {
+			encodeRgbaGifFramesPrepared(PREPARE_FRAME_ARRAY_OPTIONS);
+		}
 		encodeRgbaGifFrames = encodeRgbaGifFramesPrepared;
 		return;
 	}
@@ -382,8 +390,8 @@ function encodeRgbaGifFramesUnprepared(
 function encodeRgbaGifFramesPrepared(
 	options: EncodeRgbaGifFramesOptions,
 ): Uint8Array {
-	if (options === PREPARE_ENCODER_OPTIONS) return PREPARE_ENCODER_RESULT;
 	const module = scratchModule!;
+	checkedMapping(options.mapping);
 
 	const width = options.width | 0;
 	const height = options.height | 0;
@@ -449,6 +457,7 @@ function encodeRgbaGifFramesPrepared(
 						alphaThreshold,
 						independentFrames,
 						smallest,
+						options.mapping === "nearest",
 					)
 				: module.encode_rgba_quality_gif_constant_delay_scratch_from_input(
 						inputLength,
@@ -460,6 +469,7 @@ function encodeRgbaGifFramesPrepared(
 						alphaThreshold,
 						independentFrames,
 						smallest,
+						options.mapping === "nearest",
 					);
 		if (outputLength === 0) throw new Error("Wasm quality encoding failed.");
 		const outputView = new Uint8Array(
@@ -568,6 +578,7 @@ function encodeRgbaGifFramesFallback(
 						alphaThreshold,
 						independentFrames,
 						smallest,
+						options.mapping === "nearest",
 					)
 				: module.encode_rgba_quality_gif_constant_delay_scratch_from_input(
 						inputLength,
@@ -579,6 +590,7 @@ function encodeRgbaGifFramesFallback(
 						alphaThreshold,
 						independentFrames,
 						smallest,
+						options.mapping === "nearest",
 					)
 			: module.encode_rgba_quality_gif_scratch_from_input(
 					inputLength,
@@ -590,6 +602,7 @@ function encodeRgbaGifFramesFallback(
 					alphaThreshold,
 					independentFrames,
 					smallest,
+					options.mapping === "nearest",
 				);
 	if (outputLength === 0) throw new Error("Wasm quality encoding failed.");
 	const outputView = new Uint8Array(

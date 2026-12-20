@@ -6,6 +6,7 @@ import {
 	initializeWasmGlobally,
 } from "../src/encode";
 import { compileGif } from "../src/index";
+import { compositeFrames } from "./helpers/gif";
 
 const WIDTH = 48;
 const HEIGHT = 32;
@@ -18,26 +19,6 @@ beforeAll(async () => {
 afterAll(() => {
 	cleanupWasm();
 });
-
-/** Composite every frame the way browsers do, honoring disposal. */
-function compositeFrames(gif: Uint8Array): Uint8Array[] {
-	const reader = new GifReader(gif);
-	const canvas = new Uint8Array(reader.width * reader.height * 4);
-	const frames: Uint8Array[] = [];
-	let previous: ReturnType<GifReader["frameInfo"]> | null = null;
-	for (let frame = 0; frame < reader.numFrames(); frame += 1) {
-		if (previous?.disposal === 2) {
-			for (let y = previous.y; y < previous.y + previous.height; y += 1) {
-				const start = (y * reader.width + previous.x) * 4;
-				canvas.fill(0, start, start + previous.width * 4);
-			}
-		}
-		reader.decodeAndBlitFrameRGBA(frame, canvas);
-		frames.push(canvas.slice());
-		previous = reader.frameInfo(frame);
-	}
-	return frames;
-}
 
 /**
  * A moving square over either an opaque grid or a fully transparent field.

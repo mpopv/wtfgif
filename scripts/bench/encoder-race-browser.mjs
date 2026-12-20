@@ -1,5 +1,5 @@
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
-import ImageQ from "image-q";
+import * as ImageQ from "image-q";
 import { Encoder as ModernGifEncoder } from "modern-gif";
 import { GifReader, GifWriter } from "omggif";
 import { encodeRgbaGifFrames, initializeWasmGlobally } from "/dist/encode.mjs";

@@ -2,8 +2,13 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, firefox, webkit } from "playwright";
+import * as full from "../../dist/index.mjs";
 import { encodeWtfgif, initializeAdapter } from "../bench/lib/adapters.mjs";
-import { ALPHA_THRESHOLD, loadBenchmarkCorpus } from "../bench/lib/corpus.mjs";
+import {
+	ALPHA_THRESHOLD,
+	compressionProbes,
+	loadBenchmarkCorpus,
+} from "../bench/lib/corpus.mjs";
 import { decodeCompositedGif } from "../bench/lib/metrics.mjs";
 import { startLocalHttpServer } from "../lib/http-server.mjs";
 import { root } from "../lib/paths.mjs";
@@ -11,15 +16,14 @@ import { root } from "../lib/paths.mjs";
 const outputDir = join(root, "output", "playwright");
 mkdirSync(outputDir, { recursive: true });
 await initializeAdapter("wtfgif");
+await full.initializeWasmGlobally();
 
 function sha256(bytes) {
 	return createHash("sha256").update(bytes).digest("hex");
 }
 
 const encoded = new Map();
-for (const value of loadBenchmarkCorpus()) {
-	const conformanceValue = { ...value, delay: 60_000 };
-	const bytes = encodeWtfgif(conformanceValue, ALPHA_THRESHOLD);
+function addGif(value, bytes) {
 	const decoded = decodeCompositedGif(bytes);
 	const frameBytes = value.width * value.height * 4;
 	const frameSha256 = Array.from({ length: decoded.frameCount }, (_, frame) =>
@@ -34,6 +38,24 @@ for (const value of loadBenchmarkCorpus()) {
 		width: value.width,
 		height: value.height,
 	});
+}
+
+for (const value of [...loadBenchmarkCorpus(), ...compressionProbes()]) {
+	const input = { ...value, delay: 60_000 };
+	addGif(value, encodeWtfgif(input, ALPHA_THRESHOLD));
+	addGif(
+		{ ...value, id: value.id + "-local" },
+		full.encodeRgbaGifFrames({
+			width: input.width,
+			height: input.height,
+			frames: input.rgba,
+			delay: input.delay,
+			loop: input.loop,
+			alphaThreshold: ALPHA_THRESHOLD,
+			paletteMode: "local",
+			mode: "smallest",
+		}),
+	);
 }
 
 const server = await startLocalHttpServer((request, response) => {

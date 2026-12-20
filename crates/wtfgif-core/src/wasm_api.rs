@@ -253,7 +253,7 @@ pub fn prepare_quality_encoder_code() {
         Vec::new(),
     );
     let public_quality = encode_rgba_quality_low_res_constant_delay_scratch_from_input(
-        0, 1, 1, 0, 0, 0, 128, false, false,
+        0, 1, 1, 0, 0, 0, 128, false, false, false,
     );
     let compact_prepared = compact::prepare_compact_code();
     let mut lzw_output = Vec::new();
@@ -748,10 +748,12 @@ pub fn encode_rgba_quality_low_res_constant_delay_scratch_from_input(
     alpha_threshold: u8,
     independent_frames: bool,
     smallest: bool,
+    nearest: bool,
 ) -> usize {
     let options = CompactOptions {
         independent_frames,
         smallest,
+        nearest,
     };
     // `prepare_quality_encoder_code` uses this sentinel before any user data
     // exists. No reusable input, output, palette, or histogram is touched.
@@ -876,10 +878,12 @@ pub fn encode_rgba_quality_gif_constant_delay_scratch_from_input(
     alpha_threshold: u8,
     independent_frames: bool,
     smallest: bool,
+    nearest: bool,
 ) -> usize {
     let options = CompactOptions {
         independent_frames,
         smallest,
+        nearest,
     };
     let input_ptr = REUSABLE_LZW_SCRATCH.with(|scratch| {
         let scratch = scratch.borrow();
@@ -996,10 +1000,12 @@ pub fn encode_rgba_quality_gif_scratch_from_input(
     alpha_threshold: u8,
     independent_frames: bool,
     smallest: bool,
+    nearest: bool,
 ) -> usize {
     let options = CompactOptions {
         independent_frames,
         smallest,
+        nearest,
     };
     let input_ptr = REUSABLE_LZW_SCRATCH.with(|scratch| {
         let scratch = scratch.borrow();

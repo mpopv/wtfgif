@@ -1,6 +1,6 @@
 //! Compact GIF assembly for the public quality encoder.
 //!
-//! Both techniques here are lossless: every decoded, composited frame is the
+//! All techniques here are lossless: every decoded, composited frame is the
 //! same as a literal full-frame encoding of the same palette indices.
 //!
 //! * Run-aware LZW codes. The stream keeps the literal writer's single code
@@ -17,7 +17,9 @@
 //!   since the previous frame, and unchanged pixels inside that rectangle use
 //!   the transparent index, which turns static areas into long runs. Frames
 //!   that turn an opaque pixel transparent cannot be expressed this way, so
-//!   they fall back to a full frame after a restore-to-background disposal.
+//!   the previous frame clears those pixels before the next draw. In smallest
+//!   mode, transparent margins can be omitted. For an A/B/A sequence, B can
+//!   restore the previous canvas so the return to A needs only one pixel.
 //! * Full-dictionary LZW (smallest mode only). Each image is also coded with
 //!   greedy LZW, and the shorter of the two streams is kept, so the smallest
 //!   mode is never larger than the fastest one.
@@ -57,6 +59,36 @@ reusable_cells! {
         };
 }
 
+/// Local palettes use a full image for each frame. The literal size depends
+/// only on the palette size and pixel count, so write only the winning stream
+/// when dictionary coding saves space.
+pub(crate) fn write_local_palette_image(
+    output: &mut Vec<u8>,
+    pixels: &[u8],
+    minimum_code_size: u8,
+    color_count: usize,
+    smallest: bool,
+) -> Result<(), String> {
+    if smallest {
+        let literal_length = literal_lzw_block_size(pixels.len(), minimum_code_size)?;
+        let start = output.len();
+        let completed = REUSABLE_COMPACT_SCRATCH.with(|scratch| {
+            let mut scratch = scratch.borrow_mut();
+            let dictionary = &mut scratch.dictionary;
+            if dictionary.len() < DICTIONARY_SLOTS {
+                dictionary.resize(DICTIONARY_SLOTS, 0);
+            }
+            write_dictionary_lzw_image(output, pixels, minimum_code_size, dictionary, true)
+        });
+        if completed && output.len() - start <= literal_length {
+            return Ok(());
+        }
+        output.truncate(start);
+    }
+    // The local quantizer has already mapped each pixel to this palette.
+    encode_indexed_literal_lzw_direct_to_unchecked(output, pixels, minimum_code_size, color_count)
+}
+
 /// How the compact writer lays out and codes frames. Every combination
 /// decodes to the same composited frames.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,6 +99,8 @@ pub(crate) struct CompactOptions {
     /// stream: the smallest mode. Otherwise only the run-aware stream is
     /// written: the fastest mode.
     pub(crate) smallest: bool,
+    /// Use exact nearest-color assignment after a quality palette is selected.
+    pub(crate) nearest: bool,
 }
 
 /// An inclusive pixel rectangle.
@@ -79,6 +113,13 @@ struct Rect {
 }
 
 impl Rect {
+    const PIXEL: Self = Self {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+
     fn union(self, other: Rect) -> Rect {
         Rect {
             left: self.left.min(other.left),
@@ -114,6 +155,8 @@ struct FramePlan {
     /// Pixels the canvas already shows may be left to it.
     delta: bool,
     disposal: u8,
+    /// A transparent margin was trimmed from a full-canvas plan.
+    cropped_full: bool,
     /// The previous frame's rectangle, which its restore-to-background
     /// disposal clears to transparent before this frame is drawn.
     cleared: Option<Rect>,
@@ -130,6 +173,7 @@ impl FramePlan {
             },
             delta: false,
             disposal: 0,
+            cropped_full: false,
             cleared: None,
         }
     }
@@ -139,6 +183,19 @@ impl FramePlan {
             && self.rect.top == 0
             && self.rect.width() == width
             && self.rect.height() == height
+    }
+
+    fn write_header(&self, output: &mut Vec<u8>, delay: u16, transparent: Option<u8>) {
+        write_indexed_gif_frame_header(
+            output,
+            self.rect.left as u16,
+            self.rect.top as u16,
+            self.rect.width() as u16,
+            self.rect.height() as u16,
+            delay,
+            transparent,
+            self.disposal,
+        );
     }
 }
 
@@ -224,6 +281,15 @@ pub(crate) fn encode_indexed_gif_compact(
             transparent_index,
             options.independent_frames,
         );
+        if options.smallest && !options.independent_frames {
+            optimize_layout(
+                plans,
+                index_stream,
+                usize::from(width),
+                usize::from(height),
+                transparent_index,
+            );
+        }
         // A palette with an unused slot can mark unchanged pixels without a
         // larger color table, even when no source pixel is transparent.
         let fill_index = transparent_index
@@ -236,16 +302,8 @@ pub(crate) fn encode_indexed_gif_compact(
             } else {
                 transparent_index
             };
-            write_indexed_gif_frame_header(
-                &mut output,
-                plan.rect.left as u16,
-                plan.rect.top as u16,
-                plan.rect.width() as u16,
-                plan.rect.height() as u16,
-                delays.get(frame_index),
-                frame_transparent,
-                plan.disposal,
-            );
+            let frame_start = output.len();
+            plan.write_header(&mut output, delays.get(frame_index), frame_transparent);
             // Marking unchanged pixels with the fill index gives the run-aware
             // stream long runs, but only pays when the rectangle leaves a large
             // static area; otherwise the frame's own pixels are written.
@@ -265,8 +323,23 @@ pub(crate) fn encode_indexed_gif_compact(
                     transparent_index,
                     pixels,
                 );
-                write_dictionary_lzw_image(&mut output, own, minimum_code_size, dictionary);
-                let mut best_length = output.len() - image_start;
+                let mut best_length = if write_dictionary_lzw_image(
+                    &mut output,
+                    own,
+                    minimum_code_size,
+                    dictionary,
+                    true,
+                ) {
+                    output.len() - image_start
+                } else if fills || plan.cropped_full {
+                    // Compare the remaining run streams, including the uncropped frame.
+                    usize::MAX
+                } else {
+                    // Only one candidate remains. No counting pass is needed.
+                    write_run_lzw_image_best(&mut output, own, minimum_code_size, run_codes);
+                    previous = frame;
+                    continue;
+                };
                 let mut run_image = None;
                 // Images LZW cannot shrink, such as noise, are shorter as the
                 // run-aware stream, which never exceeds a literal one. That
@@ -300,6 +373,27 @@ pub(crate) fn encode_indexed_gif_compact(
                     output.truncate(image_start);
                     write_run_lzw_image_best(&mut output, image, minimum_code_size, run_codes);
                 }
+                // Keep the fastest mode's full frame if it costs less. Cropping
+                // preserves pixel order, so the full frame has at least as many
+                // runs as the crop and the same lower bound applies.
+                if plan.cropped_full
+                    && output.len() - image_start > run_floor
+                    && run_lzw_image_length(frame, minimum_code_size, run_codes)
+                        < output.len() - image_start
+                {
+                    output.truncate(frame_start);
+                    write_indexed_gif_frame_header(
+                        &mut output,
+                        0,
+                        0,
+                        width,
+                        height,
+                        delays.get(frame_index),
+                        frame_transparent,
+                        plan.disposal,
+                    );
+                    write_run_lzw_image_best(&mut output, frame, minimum_code_size, run_codes);
+                }
             } else {
                 let image: &[u8] = if fills {
                     fill_delta_pixels(
@@ -330,6 +424,88 @@ pub(crate) fn encode_indexed_gif_compact(
     });
     output.push(0x3b);
     Ok(output)
+}
+
+/// For A/B/A, restoring the canvas after B makes the return to A free
+/// except for a single pixel to hold its delay. Both copies of A must
+/// leave the canvas intact so the neighboring plans remain valid.
+#[inline(never)]
+fn optimize_layout(
+    plans: &mut [FramePlan],
+    stream: &[u8],
+    width: usize,
+    height: usize,
+    transparent: Option<u8>,
+) {
+    let frame_len = width * height;
+    for index in 2..plans.len() {
+        if plans[index - 2].disposal != 1
+            || plans[index].disposal != 1
+            || plans[index].rect == Rect::PIXEL
+        {
+            continue;
+        }
+        // Both changes need exactly the same bounds if B leaves the canvas
+        // intact. If B clears, the returning image can redraw a subset.
+        let b = plans[index - 1].rect;
+        let returning = plans[index].rect;
+        if b != returning && (plans[index - 1].disposal == 1 || b.union(returning) != b) {
+            continue;
+        }
+        // Neither transition touches pixels outside B's rectangle. Compare
+        // the span of affected rows in a single contiguous SIMD pass.
+        let start = index * frame_len + b.top * width + b.left;
+        let end = index * frame_len + b.bottom * width + b.right + 1;
+        let left = &stream[start - 2 * frame_len..end - 2 * frame_len];
+        let right = &stream[start..end];
+        let words = left.len() / 4;
+        if rgba_ranges_equal(left.as_ptr(), right.as_ptr(), words)
+            && left[words * 4..] == right[words * 4..]
+        {
+            plans[index - 1].disposal = 3;
+            plans[index].cleared = None;
+            plans[index].rect = Rect::PIXEL;
+        }
+    }
+    let Some(transparent) = transparent else {
+        return;
+    };
+    for (index, plan) in plans.iter_mut().enumerate() {
+        if (index == 0 || plan.disposal == 2) && plan.covers(width, height) {
+            // Transparent margins are already clear before this image and
+            // stay clear afterwards, even when the previous canvas is kept.
+            let frame = &stream[index * frame_len..(index + 1) * frame_len];
+            plan.rect = opaque_bounds(frame, width, transparent);
+            plan.cropped_full = !plan.covers(width, height);
+        }
+    }
+}
+
+/// Stop as soon as the crop spans all columns. Empty rows need only
+/// be scanned once, including those above and below the image.
+fn opaque_bounds(frame: &[u8], width: usize, transparent: u8) -> Rect {
+    let mut rows = frame.chunks_exact(width).enumerate();
+    let mut visible = |(row, pixels): (usize, &[u8])| {
+        opaque_span(pixels, transparent).map(|(first, last)| Rect {
+            left: first,
+            right: last,
+            top: row,
+            bottom: row,
+        })
+    };
+    let Some(mut bounds) = rows.find_map(&mut visible) else {
+        return Rect::PIXEL;
+    };
+    if let Some(bottom) = rows.by_ref().rev().find_map(&mut visible) {
+        bounds = bounds.union(bottom);
+    }
+    for span in rows.filter_map(visible) {
+        if bounds.width() == width {
+            break;
+        }
+        bounds = bounds.union(span);
+    }
+    bounds
 }
 
 fn plan_frames(
@@ -392,14 +568,10 @@ fn plan_frames(
         };
         plans.push(FramePlan {
             // An unchanged frame still needs an image: one kept pixel.
-            rect: rect.unwrap_or(Rect {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            }),
+            rect: rect.unwrap_or(Rect::PIXEL),
             delta: true,
             disposal: 1,
+            cropped_full: false,
             cleared,
         });
     }
@@ -1237,6 +1409,35 @@ mod tests {
     }
 
     #[test]
+    fn local_palette_images_keep_the_shorter_stream_at_each_code_size() {
+        let mut seed = 0x9e37_79b9;
+        for bits in 2..=8 {
+            let colors = 1usize << bits;
+            let mask = (colors - 1) as u8;
+            let pattern: Vec<_> = (0..16384).map(|i| (i as u8) & mask).collect();
+            let noise: Vec<_> = (0..16384)
+                .map(|_| xorshift(&mut seed) as u8 & mask)
+                .collect();
+            for image in [&pattern, &noise] {
+                let mut literal = Vec::new();
+                encode_indexed_literal_lzw_direct_to(&mut literal, image, bits, colors).unwrap();
+                let mut fastest = Vec::new();
+                write_local_palette_image(&mut fastest, image, bits, colors, false).unwrap();
+                assert_eq!(fastest, literal);
+                let mut smallest = Vec::new();
+                write_local_palette_image(&mut smallest, image, bits, colors, true).unwrap();
+                assert!(smallest.len() <= fastest.len());
+                assert_eq!(decode_image(&smallest, image.len()), *image);
+                if image == &pattern {
+                    assert!(smallest.len() < fastest.len() / 2);
+                } else if bits == 8 {
+                    assert_eq!(smallest, fastest);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn run_codes_round_trip_every_code_size_and_run_shape() {
         let mut state = 0x9e37_79b9u32;
         for minimum_code_size in 2..=8u8 {
@@ -1262,7 +1463,13 @@ mod tests {
     fn dictionary_round_trip(pixels: &[u8], minimum_code_size: u8) -> usize {
         let mut encoded = Vec::new();
         let mut table = vec![0u32; DICTIONARY_SLOTS];
-        write_dictionary_lzw_image(&mut encoded, pixels, minimum_code_size, &mut table);
+        assert!(write_dictionary_lzw_image(
+            &mut encoded,
+            pixels,
+            minimum_code_size,
+            &mut table,
+            false
+        ));
         assert_eq!(
             decode_image(&encoded, pixels.len()),
             pixels,
@@ -1291,6 +1498,65 @@ mod tests {
             dictionary_round_trip(&[0], minimum_code_size);
             dictionary_round_trip(&vec![1; 70_000], minimum_code_size);
         }
+    }
+
+    #[test]
+    fn dictionary_stops_only_after_losing_to_the_literal_bound() {
+        let mut state = 7u32;
+        let mut scratch = vec![0u32; DICTIONARY_SLOTS];
+        for bits in 2..=8 {
+            let colors = 1 << bits;
+            let pixels: Vec<u8> = (0..32_768)
+                .map(|_| (xorshift(&mut state) % colors) as u8)
+                .collect();
+            let mut reference = Vec::new();
+            assert!(write_dictionary_lzw_image(
+                &mut reference,
+                &pixels,
+                bits,
+                &mut scratch,
+                false
+            ));
+            let mut output = vec![1, 2, 3];
+            if write_dictionary_lzw_image(&mut output, &pixels, bits, &mut scratch, true) {
+                assert_eq!(&output[3..], reference);
+                assert_ne!(
+                    bits, 8,
+                    "noise should exceed the bound before the last clear"
+                );
+            } else {
+                assert_eq!(output, [1, 2, 3]);
+                assert!(reference.len() > literal_length(pixels.len(), bits));
+            }
+        }
+    }
+
+    #[test]
+    fn noisy_frames_use_the_exact_run_stream_when_dictionary_loses() {
+        let mut state = 7u32;
+        let noise: Vec<u8> = (0..128 * 128).map(|_| xorshift(&mut state) as u8).collect();
+        let palette: Vec<u32> = (0..256).collect();
+        let encode = |smallest| {
+            encode_indexed_gif_compact(
+                Vec::new(),
+                &noise,
+                128,
+                128,
+                1,
+                &palette,
+                DelaySource::Constant(4),
+                0,
+                None,
+                CompactOptions {
+                    independent_frames: false,
+                    smallest,
+                    nearest: false,
+                },
+            )
+            .unwrap()
+        };
+        assert!(dictionary_round_trip(&noise, 8) > literal_length(noise.len(), 8));
+        assert_eq!(encode(true), encode(false));
     }
 
     #[test]
@@ -1334,6 +1600,19 @@ mod tests {
     }
 
     #[cfg(not(feature = "encode-only"))]
+    fn check_loop(encoded: &[u8], expected: &[u32]) {
+        // Repeat the image blocks without resetting the canvas at the loop boundary.
+        let mut metadata = parse_metadata(encoded).unwrap();
+        metadata
+            .frames
+            .extend(parse_metadata(encoded).unwrap().frames);
+        let decoded =
+            prepare_all_composited_frames_inner(encoded, &metadata, PixelFormat::Rgba).unwrap();
+        assert_eq!(&decoded[..expected.len()], expected);
+        assert_eq!(&decoded[expected.len()..], expected);
+    }
+
+    #[cfg(not(feature = "encode-only"))]
     fn expected_frames(indices: &[u8], palette: &[u32], transparent: Option<u8>) -> Vec<u32> {
         indices
             .iter()
@@ -1374,6 +1653,7 @@ mod tests {
                     CompactOptions {
                         independent_frames: independent,
                         smallest,
+                        nearest: false,
                     },
                 )
                 .unwrap()
@@ -1381,11 +1661,7 @@ mod tests {
             let encoded = encode(false);
             assert_eq!(composite(&encoded), expected, "independent={independent}");
             let smallest = encode(true);
-            assert_eq!(
-                composite(&smallest),
-                expected,
-                "smallest, independent={independent}"
-            );
+            check_loop(&smallest, &expected);
             assert!(
                 smallest.len() <= encoded.len(),
                 "smallest grew, independent={independent}"
@@ -1412,6 +1688,76 @@ mod tests {
             lengths[slot] = encoded.len();
         }
         (lengths[0], lengths[1])
+    }
+
+    #[cfg(not(feature = "encode-only"))]
+    #[test]
+    fn blinking_overlay_restores_the_canvas_and_preserves_loop_timing() {
+        let width = 32;
+        let height = 16;
+        let mut base = vec![3u8; width * height];
+        for y in 3..13 {
+            for x in 5..27 {
+                base[y * width + x] = ((x + y) % 2) as u8;
+            }
+        }
+        let mut overlay = base.clone();
+        for row in overlay.chunks_exact_mut(width).take(12) {
+            row[2..17].fill(2);
+        }
+        let opaque = vec![1u8; width * height];
+        let indices = [&base[..], &overlay, &base, &overlay, &base, &opaque].concat();
+        let palette = [0xff0000, 0x00ff00, 0x0000ff, 0];
+        let delays = [0, 11, 4, 9, 17, 5];
+        let encoded = encode_indexed_gif_compact(
+            Vec::new(),
+            &indices,
+            width as u16,
+            height as u16,
+            delays.len(),
+            &palette,
+            DelaySource::PerFrame(&delays),
+            3,
+            Some(3),
+            CompactOptions {
+                independent_frames: false,
+                smallest: true,
+                nearest: false,
+            },
+        )
+        .unwrap();
+        let metadata = parse_metadata(&encoded).unwrap();
+        assert_eq!(metadata.loop_count, Some(3));
+        let frames = &metadata.frames;
+        assert_eq!(
+            frames.iter().map(|frame| frame.delay).collect::<Vec<_>>(),
+            delays
+        );
+        assert_eq!(
+            (frames[0].x, frames[0].y, frames[0].width, frames[0].height),
+            (5, 3, 22, 10)
+        );
+        for index in [1, 3] {
+            assert_eq!(frames[index].disposal, 3);
+            assert_eq!((frames[index + 1].width, frames[index + 1].height), (1, 1));
+        }
+        assert_eq!(frames[5].disposal, 2);
+        check_loop(&encoded, &expected_frames(&indices, &palette, Some(3)));
+    }
+
+    #[cfg(not(feature = "encode-only"))]
+    #[test]
+    fn frame_restoration_preserves_required_clears() {
+        let palette = [0xff0000, 0x00ff00, 0x0000ff, 0];
+        let clear = [3u8; 32];
+        let base = [1u8; 32];
+        let overlay = [2u8; 32];
+        // Clearing the first A changes the canvas B would restore.
+        check_animation(&[base, clear, base].concat(), 8, 4, 3, &palette, Some(3));
+        // Clearing the returning A is necessary for the next frame or loop.
+        for indices in [[base, overlay, base, clear], [clear, base, overlay, base]] {
+            check_animation(&indices.concat(), 8, 4, 4, &palette, Some(3));
+        }
     }
 
     #[cfg(not(feature = "encode-only"))]

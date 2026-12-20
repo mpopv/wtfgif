@@ -44,6 +44,31 @@ export const implementations = {
 		encode: (value, alphaThreshold) =>
 			encodeWtfgif(value, alphaThreshold, { mode: "smallest" }),
 	},
+	"wtfgif-nearest": {
+		label: "wtfgif nearest",
+		configuration:
+			'wtfgif/encode with mapping "nearest" and the default compression mode',
+		frameArrays: true,
+		initialize: initializeWtfgif,
+		encode: (value, alphaThreshold) =>
+			encodeWtfgif(value, alphaThreshold, { mapping: "nearest" }),
+	},
+	"wtfgif-local": {
+		label: "wtfgif local",
+		configuration:
+			"wtfgif with a separate palette for each frame and the smallest compression mode",
+		frameArrays: true,
+		initialize: async () => {
+			wtfgif = await import("../../../dist/index.mjs");
+			await wtfgif.initializeWasmGlobally();
+			return wtfgif.getWasmStatus();
+		},
+		encode: (value, alphaThreshold) =>
+			encodeWtfgif(value, alphaThreshold, {
+				paletteMode: "local",
+				mode: "smallest",
+			}),
+	},
 	"wtfgif-independent": {
 		label: "wtfgif (independent frames)",
 		configuration:
@@ -378,7 +403,8 @@ function encodeGifski(value, alphaThreshold) {
 }
 
 async function initializeVips() {
-	vips = await require("wasm-vips")();
+	const { default: Vips } = await import("wasm-vips");
+	vips = await Vips();
 	encodeVips(WARMUP, 128);
 	return { vips: vips.version() };
 }
