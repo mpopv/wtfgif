@@ -303,8 +303,8 @@ export function prepareQualityEncoderRuntime(
 			false,
 		);
 	}
-	// A larger three-color animation finishes tiering the small exact-palette
-	// call graph without reading or retaining any user pixels.
+	// Keep the right quarter fixed. Changes at both corners would skip the
+	// row scan and leave the cropped image and fill paths unprepared.
 	const stablePixelCount = 128 * 128 * 12;
 	const stablePixels = new Uint32Array(
 		memory.buffer,
@@ -314,7 +314,7 @@ export function prepareQualityEncoderRuntime(
 	for (let pixel = 0; pixel < 128 * 128 * 3; pixel += 1) {
 		const x = pixel & 127;
 		const y = (pixel >> 7) & 127;
-		const frame = pixel >> 14;
+		const frame = x < 96 ? pixel >> 14 : 0;
 		stablePixels[pixel] = exactPalette[((x >> 4) + (y >> 4) + frame) % 3]!;
 	}
 	repeatPattern(stablePixels, 128 * 128 * 3);

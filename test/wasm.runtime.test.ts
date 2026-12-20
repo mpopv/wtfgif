@@ -94,6 +94,41 @@ describe("WebAssembly runtime integration", () => {
 		}
 	});
 
+	test("prepares a cropped change on an opaque canvas", () => {
+		const memory = new WebAssembly.Memory({ initial: 64 });
+		let cropped = false;
+		const module = createFakeWasmCoreModule({
+			wasm_memory: () => memory,
+			encode_rgba_quality_low_res_constant_delay_scratch_from_input: (
+				_length,
+				width,
+				height,
+				count,
+			) => {
+				if (count < 2 || cropped) return 0;
+				const area = width * height;
+				const pixels = new Uint32Array(memory.buffer, 0, area * 2);
+				if (!pixels.every((color) => color >>> 24 === 255)) return 0;
+				const first = pixels.subarray(0, area);
+				const changed = (color: number, i: number) =>
+					color !== pixels[area + i];
+				// A fixed strip limits the change to at most 75% of the canvas.
+				cropped =
+					first.some(changed) &&
+					first.every(
+						(color, i) => (i % width) * 4 < width * 3 || !changed(color, i),
+					);
+				return 0;
+			},
+		});
+		try {
+			wtfgif.setWasmCoreModule(module);
+			expect(cropped).toBe(true);
+		} finally {
+			wtfgif.cleanupWasm();
+		}
+	});
+
 	test("cleanup and initialization control all encoders in the full package", async () => {
 		const options = {
 			width: 1,
