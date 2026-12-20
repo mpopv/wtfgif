@@ -1,21 +1,19 @@
 import { supportsWasmSimd } from "./simd";
 
 export type WasmWebBinding<T> = T & {
-	default?: (moduleOrPath?: unknown) => Promise<unknown>;
+	default?(moduleOrPath?: unknown): Promise<unknown>;
 };
 
 interface WasmRuntimePaths {
 	nodeScalar: readonly string[];
 	nodeSimd: readonly string[];
-	browserScalar: string;
-	browserSimd: string;
 }
 
 interface WasmRuntimeOptions<T> {
 	name: string;
 	paths: WasmRuntimePaths;
 	isModule: (value: unknown) => value is T;
-	loadNode?: () => T | undefined;
+	loadBrowser: (simd: boolean) => Promise<WasmWebBinding<T>>;
 }
 
 type NodeModuleBuiltin = {
@@ -91,8 +89,6 @@ export function createWasmModuleRuntime<T>(
 	};
 
 	const loadNode = (): T | null => {
-		const custom = options.loadNode?.();
-		if (custom !== undefined) return validate(custom);
 		const groups = supportsWasmSimd()
 			? [options.paths.nodeSimd, options.paths.nodeScalar]
 			: [options.paths.nodeScalar];
@@ -106,15 +102,16 @@ export function createWasmModuleRuntime<T>(
 	};
 
 	const loadBrowserCandidate = async (
-		path: string,
+		simd: boolean,
 		moduleOrPath?: unknown,
 	): Promise<T> => {
-		const moduleUrl = new URL(path, import.meta.url).href;
-		const loaded = (await import(
-			/* @vite-ignore */ moduleUrl
-		)) as WasmWebBinding<T>;
+		const loaded = await options.loadBrowser(simd);
 		if (typeof loaded.default === "function") {
-			await loaded.default(moduleOrPath);
+			await loaded.default(
+				moduleOrPath === undefined
+					? undefined
+					: { module_or_path: moduleOrPath },
+			);
 		}
 		return validate(loaded);
 	};
@@ -123,13 +120,13 @@ export function createWasmModuleRuntime<T>(
 		if (typeof WebAssembly === "undefined") return null;
 		if (supportsWasmSimd() && moduleOrPath === undefined) {
 			try {
-				return await loadBrowserCandidate(options.paths.browserSimd);
+				return await loadBrowserCandidate(true);
 			} catch {
 				// SIMD is an optional capability. Only this candidate is allowed to
 				// fail before the scalar module is attempted.
 			}
 		}
-		return loadBrowserCandidate(options.paths.browserScalar, moduleOrPath);
+		return loadBrowserCandidate(false, moduleOrPath);
 	};
 
 	const get = (): T | null => {

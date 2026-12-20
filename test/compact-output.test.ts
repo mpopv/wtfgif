@@ -95,35 +95,48 @@ describe("compact quality output", () => {
 		},
 	);
 
-	test("independent frames stay full-canvas and reorderable", () => {
-		const frames = movingSquare(6, false);
-		const options = { width: WIDTH, height: HEIGHT, frames, delay: 5, loop: 0 };
-		const independent = encodeRgbaGifFrames({
-			...options,
-			independentFrames: true,
-		});
-		const reader = new GifReader(independent);
-		for (let frame = 0; frame < reader.numFrames(); frame += 1) {
-			const info = reader.frameInfo(frame);
-			expect([info.x, info.y, info.width, info.height]).toEqual([
-				0,
-				0,
-				WIDTH,
-				HEIGHT,
-			]);
-		}
-		const compiled = compileGif(independent);
-		expect(compiled.canReorderFrames).toBe(true);
-		expect(compositeFrames(compiled.reverseFrames())).toStrictEqual(
-			compositeFrames(independent).reverse(),
-		);
+	test.each([{ delay: 5 }, {}, { delay: [0, 2, 0, 4, 0, 6] }])(
+		"independent frames stay full-canvas and reorderable with %j",
+		(timing) => {
+			const frames = movingSquare(6, false);
+			const options = {
+				width: WIDTH,
+				height: HEIGHT,
+				frames,
+				...timing,
+				loop: 0,
+			};
+			const independent = encodeRgbaGifFrames({
+				...options,
+				independentFrames: true,
+			});
+			const reader = new GifReader(independent);
+			for (let frame = 0; frame < reader.numFrames(); frame += 1) {
+				const info = reader.frameInfo(frame);
+				expect([info.x, info.y, info.width, info.height]).toEqual([
+					0,
+					0,
+					WIDTH,
+					HEIGHT,
+				]);
+			}
+			const compiled = compileGif(independent);
+			expect(compiled.canReorderFrames).toBe(true);
+			const reversed = compileGif(compiled.reverseFrames());
+			expect(reversed.delays).toEqual([...compiled.delays].reverse());
+			expect(reversed.reverseFrames()).toStrictEqual(independent);
+			expect(reversed.loopCount).toBe(0);
+			expect(compositeFrames(compiled.reverseFrames())).toStrictEqual(
+				compositeFrames(independent).reverse(),
+			);
 
-		// Differenced frames depend on the previous canvas, so reordering
-		// them without decoding is refused rather than rendered wrongly.
-		expect(compileGif(encodeRgbaGifFrames(options)).canReorderFrames).toBe(
-			false,
-		);
-	});
+			// Differenced frames depend on the previous canvas, so reordering
+			// them without decoding is refused rather than rendered wrongly.
+			expect(compileGif(encodeRgbaGifFrames(options)).canReorderFrames).toBe(
+				false,
+			);
+		},
+	);
 
 	test("a frame that clears opaque pixels restores the canvas first", () => {
 		const opaque = new Uint8Array(FRAME_BYTES).fill(200);

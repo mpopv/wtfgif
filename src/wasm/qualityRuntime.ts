@@ -5,13 +5,13 @@ import type { WasmWebBinding } from "./moduleRuntime";
 import { loadRawQualityNode } from "./rawQuality";
 import { supportsWasmSimd } from "./simd";
 
-const BROWSER_SCALAR_PATH = "./wasm-quality-web/wtfgif_core.js";
-const BROWSER_SIMD_PATH = "./wasm-quality-web-simd/wtfgif_core.js";
-
 let cached: WasmQualityCoreModule | null | undefined;
 let initPromise: Promise<void> | null = null;
 
-export type WasmQualityWebModule = WasmWebBinding<WasmQualityCoreModule>;
+// The web binding returns memory from its default initializer.
+export type WasmQualityWebModule = WasmWebBinding<
+	Omit<WasmQualityCoreModule, "wasm_memory">
+>;
 
 function validate(value: unknown): WasmQualityCoreModule {
 	if (!isWasmQualityCoreModule(value)) {
@@ -22,17 +22,6 @@ function validate(value: unknown): WasmQualityCoreModule {
 	return value;
 }
 
-async function loadBrowserCandidate(
-	path: string,
-	moduleOrPath?: unknown,
-): Promise<WasmQualityCoreModule> {
-	const moduleUrl = new URL(path, import.meta.url).href;
-	const loaded = (await import(
-		/* @vite-ignore */ moduleUrl
-	)) as WasmQualityWebModule;
-	return initializeBrowserModule(loaded, moduleOrPath);
-}
-
 async function initializeBrowserModule(
 	module: WasmQualityWebModule,
 	moduleOrPath?: unknown,
@@ -41,12 +30,13 @@ async function initializeBrowserModule(
 	const exports = (await module.default(
 		moduleOrPath === undefined ? undefined : { module_or_path: moduleOrPath },
 	)) as { memory?: WebAssembly.Memory } | undefined;
-	if (!(exports?.memory instanceof WebAssembly.Memory)) {
+	const memory = exports?.memory;
+	if (!(memory instanceof WebAssembly.Memory)) {
 		throw new Error(
 			"The wtfgif quality encoder did not export WebAssembly memory",
 		);
 	}
-	return validate({ ...module, wasm_memory: () => exports.memory! });
+	return validate({ ...module, wasm_memory: () => memory });
 }
 
 export function setWasmQualityCoreModule(
@@ -82,14 +72,21 @@ export function initializeGlobalWasm(moduleOrPath?: unknown): Promise<void> {
 		if (typeof WebAssembly === "undefined") return;
 		if (supportsWasmSimd() && moduleOrPath === undefined) {
 			try {
-				setWasmQualityCoreModule(await loadBrowserCandidate(BROWSER_SIMD_PATH));
+				setWasmQualityCoreModule(
+					await initializeBrowserModule(
+						await import("./wasm-quality-web-simd/wtfgif_core.js"),
+					),
+				);
 				return;
 			} catch {
 				// SIMD is optional; the scalar binding is the portable fallback.
 			}
 		}
 		setWasmQualityCoreModule(
-			await loadBrowserCandidate(BROWSER_SCALAR_PATH, moduleOrPath),
+			await initializeBrowserModule(
+				await import("./wasm-quality-web/wtfgif_core.js"),
+				moduleOrPath,
+			),
 		);
 	})().finally(() => {
 		initPromise = null;

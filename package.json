@@ -1,6 +1,6 @@
 {
 	"name": "wtfgif",
-	"version": "3.3.1",
+	"version": "3.4.0",
 	"main": "dist/index.cjs",
 	"module": "dist/index.mjs",
 	"types": "dist/index.d.ts",
@@ -21,11 +21,19 @@
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",
+			"browser": {
+				"development": "./dist/index.dev.mjs",
+				"default": "./dist/index.mjs"
+			},
 			"import": "./dist/index.mjs",
 			"require": "./dist/index.cjs"
 		},
 		"./encode": {
 			"types": "./dist/encode.d.ts",
+			"browser": {
+				"development": "./dist/encode.dev.mjs",
+				"default": "./dist/encode.mjs"
+			},
 			"import": "./dist/encode.mjs",
 			"require": "./dist/encode.cjs"
 		},
@@ -35,7 +43,6 @@
 			"require": "./dist/global.cjs"
 		},
 		"./wasm-core": {
-			"types": "./dist/wasm-core/wtfgif_core.d.ts",
 			"browser": {
 				"types": "./dist/wasm-web/wtfgif_core.d.ts",
 				"import": "./dist/wasm-web/wtfgif_core.js",
@@ -46,17 +53,18 @@
 				"import": "./dist/wasm-core/wtfgif_core.js",
 				"require": "./dist/wasm-core/wtfgif_core.js"
 			},
+			"types": "./dist/wasm-web/wtfgif_core.d.ts",
 			"import": "./dist/wasm-web/wtfgif_core.js",
 			"require": "./dist/wasm-core/wtfgif_core.js",
 			"default": "./dist/wasm-web/wtfgif_core.js"
 		},
 		"./wasm-core/wasm": {
+			"types": "./dist/wasm/staticModule.d.ts",
 			"browser": "./dist/wasm-web/wtfgif_core_bg.wasm",
 			"node": "./dist/wasm-core/wtfgif_core_bg.wasm",
 			"default": "./dist/wasm-web/wtfgif_core_bg.wasm"
 		},
 		"./wasm-encode": {
-			"types": "./dist/wasm-quality/wtfgif_core.d.ts",
 			"browser": {
 				"types": "./dist/wasm-quality-web/wtfgif_core.d.ts",
 				"import": "./dist/wasm-quality-web/wtfgif_core.js",
@@ -67,11 +75,13 @@
 				"import": "./dist/wasm-quality/wtfgif_core.js",
 				"require": "./dist/wasm-quality/wtfgif_core.js"
 			},
+			"types": "./dist/wasm-quality-web/wtfgif_core.d.ts",
 			"import": "./dist/wasm-quality-web/wtfgif_core.js",
 			"require": "./dist/wasm-quality/wtfgif_core.js",
 			"default": "./dist/wasm-quality-web/wtfgif_core.js"
 		},
 		"./wasm-encode/wasm": {
+			"types": "./dist/wasm/staticModule.d.ts",
 			"browser": "./dist/wasm-quality-web/wtfgif_core_bg.wasm",
 			"node": "./dist/wasm-quality/wtfgif_core_bg.wasm",
 			"default": "./dist/wasm-quality-web/wtfgif_core_bg.wasm"
@@ -107,6 +117,7 @@
 		"validate:equivalence": "node scripts/validate/equivalence.mjs",
 		"test:conformance:independent": "node scripts/validate/independent-decoders.mjs",
 		"test:conformance:browsers": "node scripts/validate/browser-conformance.mjs",
+		"test:bundled-browser": "node scripts/validate/bundled-browser.mjs",
 		"fuzz:smoke": "node scripts/validate/fuzz-smoke.mjs",
 		"bench": "npm run bench:corpus && node scripts/bench/pareto.mjs",
 		"bench:corpus": "npm run build:wasm:node:quality && npm run build:wasm:node:quality:simd && npm run build && node scripts/bench/corpus.mjs",
@@ -174,7 +185,7 @@
 		"@imagemagick/magick-wasm": "^0.0.44",
 		"@types/node": "^24.13.3",
 		"@types/omggif": "^1.0.5",
-		"@vitest/coverage-v8": "^4.1.11",
+		"@vitest/coverage-v8": "^4.1.12",
 		"canvas": "file:scripts/bench/stubs/canvas",
 		"esbuild": "0.27.2",
 		"fast-check": "^4.9.0",
@@ -192,8 +203,8 @@
 		"ssim.js": "^3.5.0",
 		"tsup": "^8.5.1",
 		"typescript": "^5.9.3",
-		"vite": "^6.4.3",
-		"vitest": "^4.1.11",
+		"vite": "^6.4.6",
+		"vitest": "^4.1.12",
 		"wasm-vips": "^0.0.19"
 	}
 }

@@ -60,6 +60,8 @@ extern int32_t wtfgif_encode_rgba_quality(
     size_t delay_count,
     int32_t loop_count,
     uint8_t alpha_threshold,
+    int32_t independent_frames,
+    int32_t smallest,
     NativeEncodedGif *encoded);
 extern int32_t wtfgif_encode_indexed_fast(
     const uint8_t *index_stream,
@@ -114,7 +116,29 @@ static void finalize_bytes(napi_env env, void *data, void *finalize_hint) {
 static napi_value expose_encoded_buffer(
     napi_env env,
     NativeEncodedGif encoded) {
-  return expose_encoded_buffer(env, encoded);
+  napi_value buffer;
+  if (encoded.byte_len <= 16 * 1024) {
+    napi_status status = napi_create_buffer_copy(
+        env, encoded.byte_len, encoded.bytes, NULL, &buffer);
+    wtfgif_free_bytes(encoded.bytes, encoded.byte_len, encoded.byte_capacity);
+    if (status != napi_ok) {
+      return throw_error(env, "Could not copy the encoded GIF.");
+    }
+    return buffer;
+  }
+
+  EncodedBufferHint *hint = malloc(sizeof(*hint));
+  if (hint) {
+    hint->byte_len = encoded.byte_len;
+    hint->byte_capacity = encoded.byte_capacity;
+    if (napi_create_external_buffer(
+            env, encoded.byte_len, encoded.bytes, finalize_bytes, hint, &buffer) == napi_ok) {
+      return buffer;
+    }
+    free(hint);
+  }
+  wtfgif_free_bytes(encoded.bytes, encoded.byte_len, encoded.byte_capacity);
+  return throw_error(env, "Could not expose the encoded GIF.");
 }
 
 typedef struct {
@@ -960,13 +984,13 @@ static napi_value encode_rgba_fast(
 static napi_value encode_rgba_quality(
     napi_env env,
     napi_callback_info info) {
-  size_t argc = 7;
-  napi_value argv[7];
+  size_t argc = 9;
+  napi_value argv[9];
   if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok ||
-      argc != 7) {
+      argc != 9) {
     return throw_error(
         env,
-        "encodeRgbaQuality expects RGBA, width, height, frame count, delays, loop count, and alpha threshold.");
+        "encodeRgbaQuality expects RGBA, width, height, frame count, delays, loop count, alpha threshold, independent frames, and smallest mode.");
   }
 
   void *rgba_data = NULL;
@@ -985,6 +1009,8 @@ static napi_value encode_rgba_quality(
   uint32_t frame_count;
   uint32_t alpha_threshold;
   int32_t loop_count;
+  int32_t independent_frames;
+  int32_t smallest;
   if (!get_uint32(env, argv[1], &width, "Width must be an unsigned integer.") ||
       !get_uint32(env, argv[2], &height, "Height must be an unsigned integer.") ||
       !get_uint32(
@@ -997,7 +1023,9 @@ static napi_value encode_rgba_quality(
           env,
           argv[6],
           &alpha_threshold,
-          "Alpha threshold must be an unsigned integer.")) {
+          "Alpha threshold must be an unsigned integer.") ||
+      !get_bool(env, argv[7], &independent_frames, "Independent frames must be a boolean.") ||
+      !get_bool(env, argv[8], &smallest, "Smallest mode must be a boolean.")) {
     return NULL;
   }
   if (width > UINT16_MAX || height > UINT16_MAX) {
@@ -1030,6 +1058,8 @@ static napi_value encode_rgba_quality(
           delay_length,
           loop_count,
           (uint8_t)alpha_threshold,
+          independent_frames,
+          smallest,
           &encoded)) {
     return throw_error(
         env,

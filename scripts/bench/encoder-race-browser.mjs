@@ -4,6 +4,8 @@ import { Encoder as ModernGifEncoder } from "modern-gif";
 import { GifReader, GifWriter } from "omggif";
 import { encodeRgbaGifFrames, initializeWasmGlobally } from "/dist/encode.mjs";
 
+import { encodeImageQOmggif } from "./lib/rgba.mjs";
+
 const WIDTH = 128;
 const HEIGHT = 128;
 const FRAME_COUNT = 8;
@@ -40,111 +42,19 @@ const sourceFrames = Array.from({ length: FRAME_COUNT }, (_, frame) =>
 	source.slice(frame * FRAME_BYTES, (frame + 1) * FRAME_BYTES),
 );
 
-function pointColor(point) {
-	return (point.r << 16) | (point.g << 8) | point.b;
-}
-
-function padPalette(palette) {
-	const padded = [...palette];
-	if (padded.length < 2) padded.push(0);
-	while (padded.length < 256 && (padded.length & (padded.length - 1)) !== 0) {
-		padded.push(0);
-	}
-	return padded;
-}
-
-function quantizeImageQGlobal(rgba) {
-	const pixelCount = rgba.length / 4;
-	const transparent = new Uint8Array(pixelCount);
-	let opaqueCount = 0;
-	for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-		if (rgba[pixel * 4 + 3] < ALPHA_THRESHOLD) transparent[pixel] = 1;
-		else opaqueCount += 1;
-	}
-	if (opaqueCount === 0) {
-		return {
-			indexed: new Uint8Array(pixelCount).fill(1),
-			palette: [0, 0],
-			transparentIndex: 1,
-		};
-	}
-
-	const opaqueRgba = new Uint8Array(opaqueCount * 4);
-	let opaqueOffset = 0;
-	for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-		if (transparent[pixel]) continue;
-		const sourceOffset = pixel * 4;
-		const targetOffset = opaqueOffset * 4;
-		opaqueRgba[targetOffset] = rgba[sourceOffset];
-		opaqueRgba[targetOffset + 1] = rgba[sourceOffset + 1];
-		opaqueRgba[targetOffset + 2] = rgba[sourceOffset + 2];
-		opaqueRgba[targetOffset + 3] = 255;
-		opaqueOffset += 1;
-	}
-
-	const points = ImageQ.utils.PointContainer.fromUint8Array(
-		opaqueRgba,
-		opaqueCount,
-		1,
-	);
-	const paletteObject = ImageQ.buildPaletteSync([points], {
-		paletteQuantization: "rgbquant",
-		colors: opaqueCount === pixelCount ? 256 : 255,
-	});
-	const quantized = ImageQ.applyPaletteSync(points, paletteObject, {
-		imageQuantization: "nearest",
-	});
-	const palette = paletteObject
-		.getPointContainer()
-		.getPointArray()
-		.map(pointColor);
-	const colorToIndex = new Map(palette.map((color, index) => [color, index]));
-	const quantizedColors = quantized.getPointArray();
-	const transparentIndex =
-		opaqueCount === pixelCount ? undefined : palette.length;
-	if (transparentIndex !== undefined) palette.push(0);
-
-	const indexed = new Uint8Array(pixelCount);
-	opaqueOffset = 0;
-	for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-		if (transparent[pixel]) {
-			indexed[pixel] = transparentIndex;
-		} else {
-			indexed[pixel] =
-				colorToIndex.get(pointColor(quantizedColors[opaqueOffset])) ?? 0;
-			opaqueOffset += 1;
-		}
-	}
-	return { indexed, palette: padPalette(palette), transparentIndex };
-}
-
 function encodeOmggif() {
-	const quantized = quantizeImageQGlobal(source);
-	const output = new Uint8Array(
-		quantized.indexed.length * 2 + FRAME_COUNT * 1024 + 8192,
+	return encodeImageQOmggif(
+		ImageQ,
+		GifWriter,
+		{
+			rgba: source,
+			width: WIDTH,
+			height: HEIGHT,
+			frameCount: FRAME_COUNT,
+			delay: DELAY_CENTISECONDS,
+		},
+		ALPHA_THRESHOLD,
 	);
-	const writer = new GifWriter(output, WIDTH, HEIGHT, {
-		loop: 0,
-		palette: quantized.palette,
-	});
-	for (let frame = 0; frame < FRAME_COUNT; frame += 1) {
-		writer.addFrame(
-			0,
-			0,
-			WIDTH,
-			HEIGHT,
-			quantized.indexed.subarray(
-				frame * FRAME_PIXELS,
-				(frame + 1) * FRAME_PIXELS,
-			),
-			{
-				delay: DELAY_CENTISECONDS,
-				disposal: 2,
-				transparent: quantized.transparentIndex,
-			},
-		);
-	}
-	return output.slice(0, writer.end());
 }
 
 function encodeGifenc() {
@@ -312,6 +222,9 @@ const operations = {
 
 function validate(bytes) {
 	const reader = new GifReader(bytes);
+	if (reader.loopCount() !== 0) {
+		throw new Error(`${implementation} did not encode an infinite loop`);
+	}
 	if (
 		reader.width !== WIDTH ||
 		reader.height !== HEIGHT ||
@@ -330,6 +243,9 @@ function validate(bytes) {
 	const delays = [];
 	for (let frame = 0; frame < FRAME_COUNT; frame += 1) {
 		const info = reader.frameInfo(frame);
+		if (info.delay !== DELAY_CENTISECONDS) {
+			throw new Error(`${implementation} changed the delay of frame ${frame}`);
+		}
 		if (info.disposal === 3) restore.set(canvas);
 		reader.decodeAndBlitFrameRGBA(frame, canvas);
 		delays.push(info.delay);

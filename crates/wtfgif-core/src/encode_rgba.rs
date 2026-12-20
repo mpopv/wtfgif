@@ -249,26 +249,10 @@ pub(crate) fn encode_rgba_gif_advanced_inner_with_output(
             quantization,
         )?
     };
-    if !deltas {
-        let encoded = compact::encode_indexed_gif_compact(
-            output,
-            &indexed,
-            width,
-            height,
-            frame_count,
-            &palette,
-            delays,
-            loop_count,
-            transparent_index,
-            CompactOptions {
-                independent_frames: true,
-                smallest: false,
-            },
-        );
-        recycle_quantized_indexed(indexed);
-        return encoded;
-    }
-    let encoded = encode_indexed_literal_delta_gif_inner(
+    // Only the compact planner can clear an opaque pixel in a later frame.
+    // It selects a disposal method for the preceding rectangle.
+    let encoded = compact::encode_indexed_gif_compact(
+        output,
         &indexed,
         width,
         height,
@@ -277,6 +261,10 @@ pub(crate) fn encode_rgba_gif_advanced_inner_with_output(
         delays,
         loop_count,
         transparent_index,
+        CompactOptions {
+            independent_frames: !deltas,
+            smallest: false,
+        },
     );
     recycle_quantized_indexed(indexed);
     encoded
@@ -1017,7 +1005,8 @@ pub(crate) fn encode_rgba_gif_inner(
             transparent_index,
         );
     }
-    encode_indexed_literal_delta_gif_inner(
+    compact::encode_indexed_gif_compact(
+        Vec::new(),
         &indexed,
         width,
         height,
@@ -1026,6 +1015,7 @@ pub(crate) fn encode_rgba_gif_inner(
         delays,
         loop_count,
         transparent_index,
+        CompactOptions::default(),
     )
 }
 

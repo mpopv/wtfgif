@@ -21,6 +21,7 @@ execFileSync(
 	"clang",
 	[
 		"-O3",
+		"-Werror=infinite-recursion",
 		"-flto",
 		"-bundle",
 		"-undefined",
@@ -40,4 +41,12 @@ execFileSync(
 		join(outputDir, "wtfgif_native.node"),
 	],
 	{ stdio: "inherit" },
+);
+
+// Run the actual addon in a child process. A stalled native call blocks
+// JavaScript timers in the process that loads it.
+execFileSync(
+	process.execPath,
+	[join(root, "scripts", "validate", "native-prototype.mjs")],
+	{ stdio: "inherit", timeout: 10_000 },
 );

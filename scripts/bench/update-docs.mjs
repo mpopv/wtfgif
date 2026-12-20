@@ -24,10 +24,6 @@ function replaceBlock(source, id, content) {
 	return `${source.slice(0, startIndex)}${start}\n${content.trim()}\n${end}${source.slice(endIndex + end.length)}`;
 }
 
-function formatDirty(value) {
-	return value ? "true" : "false";
-}
-
 function corpusSummary(receipt) {
 	const rows = corpusChartRows(receipt);
 	const stats = (values) => ({
@@ -35,9 +31,6 @@ function corpusSummary(receipt) {
 		maximum: Math.max(...values),
 		mean: geometricMean(values),
 	});
-	const wtfgifInitialization = receipt.results
-		.filter((result) => result.implementation === "wtfgif")
-		.map((result) => result.initializeMedianMs);
 	const smallestRows = rows.map((row) => row.smallest);
 	return {
 		smallestSize: stats(smallestRows.map((row) => row.sizeRatioVsFastest)),
@@ -57,7 +50,6 @@ function corpusSummary(receipt) {
 		nativeSize: stats(rows.map((row) => row.sizeRatioVsSharp)),
 		nativeHigherPsnr: rows.filter((row) => psnrOf(row.native) > psnrOf(row))
 			.length,
-		initializationMs: median(wtfgifInitialization),
 		rows,
 	};
 }
@@ -102,16 +94,15 @@ workload and library, wtfgif ${receipt.environment.packageVersion} at \`${receip
 }
 
 function readmeStartup(receipt) {
-	const values = corpusSummary(receipt);
-	const { makeEmoji } = values;
-	const initialization = values.initializationMs;
-	return `- **Startup work.** \`initializeWasmGlobally()\` loads WebAssembly and runs fixed
-  synthetic encodes so that your first real encode is fast. Loading the package
-  and initializing took **${initialization.toFixed(0)} ms** (median across ${values.rows.length * receipt.benchmark.processesPerImplementation} fresh processes),
-  once per process and outside the timed encodes above. Do it at startup, not
-  right before your first GIF. If each process encodes a single GIF, as in a
-  cold serverless start, compare ${(initialization + makeEmoji.smallest.medianMs).toFixed(0)} ms with image-q + omggif's
-  ${makeEmoji.javascript.medianMs.toFixed(0)} ms for MakeEmoji, not ${makeEmoji.smallest.medianMs.toFixed(2)} ms.`;
+	const { rows, makeEmoji } = corpusSummary(receipt);
+	const samples = rows.flatMap((row) => row.smallest.initializeSamplesMs);
+	return `- **Startup time.** Call \`initializeWasmGlobally()\` once at startup. It loads
+  WebAssembly and encodes test images. The median time to load and initialize
+  wtfgif was **${median(samples).toFixed(1)} ms** across ${samples.length} fresh Node.js processes in the default mode.
+  The encode times above exclude this work. For one MakeEmoji GIF per process,
+  the median total was **${makeEmoji.smallest.firstGifMedianMs.toFixed(1)} ms** for wtfgif in the default mode,
+  **${makeEmoji.javascript.firstGifMedianMs.toFixed(1)} ms** for image-q + omggif, and **${makeEmoji.native.firstGifMedianMs.toFixed(1)} ms** for sharp.
+  Each total includes package loading, initialization, and the first encode in the same process.`;
 }
 
 function corpusReceipt(receipt) {
@@ -128,10 +119,9 @@ function corpusReceipt(receipt) {
 			`| ${row.fixture.label} | ${formatPsnr(row)} | ${formatPsnr(row.javascript)} | ${formatPsnr(row.native)} | ${row.quality.ssimBlackComposite.toFixed(4)} | ${row.javascript.quality.ssimBlackComposite.toFixed(4)} | ${row.native.quality.ssimBlackComposite.toFixed(4)} |`,
 	);
 	const { javascriptSpeed, javascriptSize, nativeSpeed, nativeSize } = values;
-	return `The receipt records package version ${receipt.environment.packageVersion} at source commit
-\`${receipt.environment.commit}\`. Its dirty flag is ${formatDirty(receipt.environment.dirty)}. The
-benchmark command rebuilds both scalar and SIMD quality Wasm before bundling,
-so the timed artifact comes from that recorded source commit.
+	return `The benchmark used package version ${receipt.environment.packageVersion} at commit
+\`${receipt.environment.commit}\`${receipt.environment.dirty ? " with local changes" : ""}.
+The benchmark command rebuilds both scalar and SIMD quality Wasm before bundling.
 
 | Fixture | Shape | wtfgif | image-q + omggif | sharp | vs image-q + omggif | vs sharp | Size vs image-q + omggif | Size vs sharp |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -186,8 +176,8 @@ The chart comes from the same receipt as the tables. Run \`npm run bench:charts\
 to generate it. Bar length is speedup on a logarithmic axis. The labels give all
 three median encode times, wtfgif's output size relative to each baseline, and
 source-relative RGB quality for every encoder. "Lossless" means every
-source-opaque RGB pixel survived palette mapping exactly. Shape, frame timing,
-and binary alpha must be exact on every fixture regardless of that RGB label.
+source-opaque RGB pixel survived palette mapping exactly. All outputs must have
+the specified dimensions, delays, loop count, and binary alpha.
 
 The JavaScript baseline uses image-q \`rgbquant\` palette generation and
 nearest-color mapping followed by omggif LZW. The native baseline is sharp
@@ -202,13 +192,13 @@ frames. The default smallest mode, in its own table, adds full-dictionary
 LZW. The algorithms can select
 different indexed pixels, so the receipt reports output bytes, opaque-source
 RGB PSNR, and per-frame SSIM after binary alpha compositing against black.
-Every output is decoded and checked for shape, frame count, delays, and exact
-binary alpha before it is accepted.
+The validator checks the frame count and playback settings after encoding.
 
-[\`benchmarks/corpus.json\`](benchmarks/corpus.json) records all raw samples,
-medians, p95 values, initialization medians, output hashes, quality values,
-fixture hashes and provenance, package-lock hash, commit, dirty state, and
-runtime environment. The corpus covers real small images, photographic content,
+[\`benchmarks/corpus.json\`](benchmarks/corpus.json) records initialization and
+encode times in process order. For each process, we add package loading and
+initialization to the first encode time. We then take the median of those sums.
+The totals exclude process launch, input preparation, and cache eviction.
+The corpus covers real small images, photographic content,
 flat pixel art, gradients, noise, transparency, disjoint frame palettes, similar
 adjacent frames, tiny animations, and a one-megapixel workload. Add the
 optional three-megapixel fixture with \`npm run bench:corpus:stress\`.`;
@@ -238,16 +228,16 @@ function readmeParetoChart(receipt) {
 function readmePareto(receipt) {
 	const rows = paretoRows(receipt);
 	const frontier = rows.filter((row) => row.paretoOptimal);
-	const inexact = rows.filter(
-		(row) => (row.quality.alphaAgreementPercent ?? 100) < 99.95,
-	);
+	const inexact = rows.filter((row) => row.quality.alphaAgreementPercent < 100);
 	const list = (values) =>
 		new Intl.ListFormat("en", { type: "conjunction" }).format(values);
-	return `The chart at the top of this page runs the same MakeEmoji animation through
-every encoder that runs in Node: pure
-JavaScript libraries, sharp at four effort levels, and Wasm builds of gifski,
-libvips, ImageMagick, and FFmpeg. ${list(inexact.map((row) => `${row.label} (${row.quality.alphaAgreementPercent.toFixed(0)}%)`))} get some pixels' transparency wrong. On the frontier, where no other encoder is both
-faster and smaller: ${new Intl.ListFormat("en", { type: "conjunction" }).format(frontier.map((row) => row.label))}. Labels give RGB
+	const transparency = inexact.length
+		? `Transparency matched fewer than 100% of pixels for ${list(inexact.map((row) => `${row.label} (${row.quality.alphaAgreementPercent.toFixed(2)}%)`))}.`
+		: "Transparency matched every pixel.";
+	return `The chart compares ${rows.length} encoder configurations in Node.js on the same MakeEmoji animation.
+${transparency}
+The frontier includes ${list(frontier.map((row) => row.label))}.
+No other measured configuration was both faster and smaller. Labels give RGB
 PSNR, since size alone does not show palette quality. Medians of ${receipt.benchmark.processesPerImplementation} fresh processes per
 encoder; raw data in [\`benchmarks/pareto.json\`](benchmarks/pareto.json). gif.js
 needs browser workers, so it appears only in the Chrome comparison below.`;
@@ -276,9 +266,9 @@ ${configurations.join("\n")}
 A configuration is on the frontier when no other is at least as fast and at
 least as small, and strictly better in one of them. Libraries without an
 alpha-threshold option receive alpha already thresholded inside their timed
-call, and gif-encoder-2 and gifencoder, which cannot store alpha, mark
-transparent pixels with a color key. Each Wasm library encodes a fixed 2×2
-animation during initialization, as wtfgif and sharp do. The PSNR here counts
+call. For gif-encoder-2 and gifencoder, we set a color key and keep the binary alpha.
+The external Wasm libraries and sharp encode a fixed 2×2 animation during initialization.
+wtfgif uses its standard initialization. The PSNR here counts
 a pixel decoded transparent where the source is opaque as black.
 ${receipt.benchmark.excluded} FFmpeg (GPL-2.0) and gifski (AGPL-3.0) are
 development dependencies of this benchmark only; the published package does

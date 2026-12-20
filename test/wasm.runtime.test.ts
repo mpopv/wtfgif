@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import * as wtfgif from "../src/index";
 import {
 	cleanupWasm,
 	getWasmStatus,
@@ -60,6 +61,27 @@ describe("WebAssembly runtime integration", () => {
 
 		cleanupWasm();
 		expect(getWasmStatus().initialized).toBe(false);
+	});
+
+	test("cleanup and initialization control all encoders in the full package", async () => {
+		const options = {
+			width: 1,
+			height: 1,
+			frames: Uint8Array.of(0, 0, 255, 255),
+			backend: "wasm",
+		} as const;
+		await wtfgif.initializeWasmGlobally();
+		const result = wtfgif.encodeRgbaGifFrames(options);
+		wtfgif.cleanupWasm();
+		expect(wtfgif.getWasmStatus().initialized).toBe(false);
+		for (const quantization of ["quality", "exact"] as const) {
+			expect(() =>
+				wtfgif.encodeRgbaGifFrames({ ...options, quantization }),
+			).toThrow(/not initialized/);
+		}
+		await wtfgif.initializeWasmGlobally();
+		expect(wtfgif.encodeRgbaGifFrames(options)).toStrictEqual(result);
+		wtfgif.cleanupWasm();
 	});
 
 	test("reports runtime WebAssembly capabilities", () => {

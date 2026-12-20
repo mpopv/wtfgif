@@ -5,13 +5,11 @@ import type {
 	GifBinary,
 	GifOptions,
 	PaletteRGB,
-	WasmCoreModule,
 	WasmEncodeCoreModule,
-	WasmQualityCoreModule,
 } from "../types";
 import { writeNetscapeLoopCount } from "../utils/netscape";
 import { checkPalette, log2Pow2 } from "../utils/palette";
-import { findChangedRect } from "../utils/pixels";
+import { findChangedRect, type PixelRect } from "../utils/pixels";
 import {
 	checkedDimensions,
 	checkedFrameCount,
@@ -19,16 +17,17 @@ import {
 	checkedU16,
 } from "../utils/validate";
 import { getWasmEncodeCoreModule } from "../wasm/encodeRuntime";
-import { getWasmQualityCoreModule } from "../wasm/qualityRuntime";
-import type { GifEncodeMode } from "./quality";
+import type {
+	GifEncodeMode,
+	GifFrameDelay,
+	EncodeRgbaGifFramesOptions as QualityOptions,
+	RgbaGifFrame,
+	RgbaGifFrames,
+} from "./quality";
 
 const WASM_LZW_MIN_INDEX_COUNT = 8192;
 const TRANSPARENT_ALPHA_THRESHOLD = 128;
-let lzwScratchMemoryModule:
-	| WasmCoreModule
-	| WasmEncodeCoreModule
-	| WasmQualityCoreModule
-	| null = null;
+let lzwScratchMemoryModule: WasmEncodeCoreModule | null = null;
 let lzwScratchMemory: WebAssembly.Memory | null = null;
 let lzwInputScratchPointer = 0;
 let lzwInputScratchCapacity = 0;
@@ -37,19 +36,8 @@ const EMPTY_PALETTE: PaletteRGB = [];
 let uniformDelayCache = new Uint16Array(0);
 let uniformDelayCacheValue = -1;
 
-function getEncoderWasmCoreModule():
-	| WasmCoreModule
-	| WasmEncodeCoreModule
-	| null {
-	return getWasmEncodeCoreModule();
-}
-
-function getQualityEncoderWasmCoreModule(): WasmQualityCoreModule | null {
-	return getWasmQualityCoreModule() ?? getWasmEncodeCoreModule();
-}
-
 function copyRgbaFramesToWasmScratch(
-	wasmCore: WasmCoreModule | WasmEncodeCoreModule | WasmQualityCoreModule,
+	wasmCore: WasmEncodeCoreModule,
 	frames: RgbaGifFrames,
 	frameByteSize: number,
 	frameCount: number,
@@ -87,11 +75,7 @@ function copyRgbaFramesToWasmScratch(
  * cold and allocation-free.
  */
 export function prepareWasmEncoderModule(
-	wasmCore:
-		| WasmCoreModule
-		| WasmEncodeCoreModule
-		| WasmQualityCoreModule
-		| null,
+	wasmCore: WasmEncodeCoreModule | null,
 ): void {
 	if (!wasmCore) {
 		lzwScratchMemoryModule = null;
@@ -114,12 +98,14 @@ export type EncodeIndexedGifFramesBackend =
 	| "wasm"
 	| "native-addon"
 	| "javascript";
-export type RgbaGifFrame = Uint8Array | Uint8ClampedArray;
-export type RgbaGifFrames = Uint8Array | Uint8ClampedArray | RgbaGifFrame[];
-export type GifFrameDelay = number | readonly number[] | Uint16Array;
 export type GifQuantizationMode = "exact" | "fast" | "quality";
 export type GifPaletteMode = "global" | "local";
-export type { GifEncodeMode } from "./quality";
+export type {
+	GifEncodeMode,
+	GifFrameDelay,
+	RgbaGifFrame,
+	RgbaGifFrames,
+} from "./quality";
 
 export interface EncodeIndexedGifFramesOptions {
 	width: number;
@@ -133,26 +119,14 @@ export interface EncodeIndexedGifFramesOptions {
 	delta?: boolean;
 }
 
-export interface EncodeRgbaGifFramesOptions {
-	width: number;
-	height: number;
-	frames: RgbaGifFrames;
-	frameCount?: number;
+export interface EncodeRgbaGifFramesOptions extends QualityOptions {
 	palette?: PaletteRGB;
-	delay?: GifFrameDelay;
-	loop?: number | null;
 	backend?: EncodeIndexedGifFramesBackend;
+	/** Enable changed rectangles for global palettes. False requires full frames. */
 	delta?: boolean;
-	alphaThreshold?: number;
 	quantization?: GifQuantizationMode;
 	paletteMode?: GifPaletteMode;
-	/**
-	 * Optimize output size (`"smallest"`, the default) or encode time
-	 * (`"fastest"`). Both decode to the same pixels. The smallest mode needs
-	 * the default quality encoder: a global quality palette, no caller-supplied
-	 * palette or legacy deltas, and WebAssembly. Without it, the default falls
-	 * back to the other encoders and an explicit `"smallest"` throws.
-	 */
+	/** The smallest mode requires the adaptive global quality encoder. */
 	mode?: GifEncodeMode;
 }
 
@@ -173,9 +147,7 @@ function resolveEncoderBackends(backend: EncodeIndexedGifFramesBackend) {
 			? getNativeAddonModule()
 			: null;
 	const wasmCore =
-		backend === "auto" || backend === "wasm"
-			? getEncoderWasmCoreModule()
-			: null;
+		backend === "auto" || backend === "wasm" ? getWasmEncodeCoreModule() : null;
 	if (backend === "native-addon" && !nativeAddon) {
 		throw new Error("The wtfgif native addon is not installed.");
 	}
@@ -294,16 +266,37 @@ export function encodeRgbaGifFrames(
 	options: EncodeRgbaGifFramesOptions,
 ): Uint8Array {
 	const mode = checkedMode(options.mode);
-	if (isQualityWasmRequest(options)) {
-		const wasmOutput = encodeRgbaQualityWasm(options, mode !== "fastest");
+	if (
+		options.delta !== undefined &&
+		options.independentFrames === options.delta
+	) {
+		throw new Error("The delta and independentFrames options conflict.");
+	}
+	const quality =
+		(options.quantization ?? "quality") === "quality" &&
+		(options.paletteMode ?? "global") === "global" &&
+		options.palette === undefined;
+	const nativeQuality =
+		quality &&
+		(options.backend === "native-addon" ||
+			((options.backend ?? "auto") === "auto" &&
+				getNativeAddonModule() !== null));
+	const independentFrames =
+		options.independentFrames ?? options.delta === false;
+	if (quality && !nativeQuality && options.backend !== "javascript") {
+		const wasmOutput = encodeRgbaQualityWasm(
+			options,
+			independentFrames,
+			mode !== "fastest",
+		);
 		if (wasmOutput !== null) return wasmOutput;
 	}
-	if (mode === "smallest") {
+	if (mode === "smallest" && !nativeQuality) {
 		throw new Error(
-			'mode: "smallest" needs the default quality encoder with WebAssembly initialized.',
+			'mode: "smallest" needs the default quality encoder with WebAssembly or the native addon.',
 		);
 	}
-	return encodeRgbaGifFramesGeneral(options);
+	return encodeRgbaGifFramesGeneral(options, independentFrames);
 }
 
 function checkedMode(
@@ -315,24 +308,12 @@ function checkedMode(
 	throw new Error('Mode must be "fastest" or "smallest".');
 }
 
-function isQualityWasmRequest(options: EncodeRgbaGifFramesOptions): boolean {
-	if (options.backend === "native-addon" || options.backend === "javascript") {
-		return false;
-	}
-	if (options.backend === "auto" && getNativeAddonModule()) return false;
-	return (
-		(options.quantization ?? "quality") === "quality" &&
-		(options.paletteMode ?? "global") === "global" &&
-		options.palette === undefined &&
-		options.delta !== true
-	);
-}
-
 function encodeRgbaQualityWasm(
 	options: EncodeRgbaGifFramesOptions,
+	independentFrames: boolean,
 	smallest: boolean,
 ): Uint8Array | null {
-	const wasmCore = getQualityEncoderWasmCoreModule();
+	const wasmCore = getWasmEncodeCoreModule();
 	if (!wasmCore) return null;
 	const frames = options.frames;
 	checkedDimensions(options.width, options.height);
@@ -368,9 +349,6 @@ function encodeRgbaQualityWasm(
 		);
 		new Uint16Array(scratchMemory.buffer, delayPointer, delayCount).set(delays);
 	}
-	// `delta: false` asks for independent full-canvas frames. When it is
-	// omitted, the quality encoder may store only changed rectangles.
-	const independentFrames = options.delta === false;
 	const outputLength =
 		typeof delays === "number"
 			? wasmCore.encode_rgba_quality_gif_constant_delay_scratch_from_input(
@@ -405,6 +383,7 @@ function encodeRgbaQualityWasm(
 
 function encodeRgbaGifFramesGeneral(
 	options: EncodeRgbaGifFramesOptions,
+	independentFrames: boolean,
 ): Uint8Array {
 	checkedDimensions(options.width, options.height);
 	const width = options.width;
@@ -449,11 +428,9 @@ function encodeRgbaGifFramesGeneral(
 			frameCount,
 		);
 		if (
-			useAdvancedEncoder &&
 			quantization === "quality" &&
 			paletteMode === "global" &&
-			options.palette === undefined &&
-			!delta
+			options.palette === undefined
 		) {
 			return nativeAddon.encodeRgbaQuality(
 				rgbaFrames,
@@ -463,6 +440,8 @@ function encodeRgbaGifFramesGeneral(
 				delayArray(delays, frameCount),
 				encodedLoop,
 				alphaThreshold,
+				independentFrames,
+				options.mode !== "fastest",
 			);
 		}
 		if (!useAdvancedEncoder && alphaThreshold === TRANSPARENT_ALPHA_THRESHOLD) {
@@ -693,21 +672,26 @@ export class GifWriter {
 			throw new Error("Not enough pixels for the frame size.");
 		}
 
+		const transparent = opts?.transparent;
+		// A streaming caller cannot inspect the next frame. Clear the visible
+		// area after each transparent frame unless the caller specifies disposal.
+		if (transparent != null && opts?.disposal === undefined) {
+			opts = { ...opts, disposal: 2 };
+		}
 		if (opts?.palette !== undefined && opts.palette !== null) {
 			return this.addFrame(0, 0, this.width, this.height, indexedPixels, opts);
 		}
 
 		const previous = this.previousIndexedFrame;
-		if (!previous) {
+		let rect: PixelRect | null;
+		if (transparent != null && (!previous || opts?.disposal === 2)) {
+			// The disposal rectangle must include unchanged opaque pixels too.
+			rect = opaqueBounds(indexedPixels, this.width, this.height, transparent);
+		} else if (previous) {
+			rect = findChangedRect(previous, indexedPixels, this.width, this.height);
+		} else {
 			return this.addFrame(0, 0, this.width, this.height, indexedPixels, opts);
 		}
-
-		const rect = findChangedRect(
-			previous,
-			indexedPixels,
-			this.width,
-			this.height,
-		);
 		if (!rect) {
 			const source = createIndexedSourceRect(
 				indexedPixels,
@@ -884,6 +868,8 @@ export class GifWriter {
 
 		if (!this.previousIndexedFrame) {
 			this.previousIndexedFrame = new Uint8Array(this.width * this.height);
+			if (transparentIndex !== null)
+				this.previousIndexedFrame.fill(transparentIndex);
 		}
 
 		const previous = this.previousIndexedFrame;
@@ -921,6 +907,45 @@ export class GifWriter {
 	}
 }
 
+function opaqueBounds(
+	frame: IndexedGifFrame,
+	width: number,
+	height: number,
+	transparent: number,
+) {
+	let top = height;
+	let bottom = 0;
+	let left = width;
+	let right = 0;
+	for (let y = 0; y < height; y++) {
+		const row = y * width;
+		let first = 0;
+		while (first < width && frame[row + first] === transparent) first++;
+		if (first === width) continue;
+		let last = width - 1;
+		while (frame[row + last] === transparent) last--;
+		if (y < top) top = y;
+		bottom = y;
+		if (first < left) left = first;
+		if (last > right) right = last;
+	}
+	if (top === height) return null;
+	return { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+// A transparent pixel leaves the canvas unchanged. Clear the preceding
+// frame when a visible pixel disappears, including at the loop boundary.
+function needsClear(
+	frame: IndexedGifFrame,
+	next: IndexedGifFrame,
+	transparent: number,
+): boolean {
+	for (let i = 0; i < frame.length; i++) {
+		if (next[i] === transparent && frame[i] !== transparent) return true;
+	}
+	return false;
+}
+
 function encodeIndexedGifFramesJavascript(
 	frames: IndexedGifFrames,
 	width: number,
@@ -943,9 +968,18 @@ function encodeIndexedGifFramesJavascript(
 	});
 	for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
 		const frame = getIndexedFrame(frames, frameSize, frameIndex);
+		let disposal = transparentIndex === null ? 0 : 2;
+		if (delta && transparentIndex !== null) {
+			const next = getIndexedFrame(
+				frames,
+				frameSize,
+				(frameIndex + 1) % frameCount,
+			);
+			disposal = needsClear(frame, next, transparentIndex) ? 2 : 1;
+		}
 		const frameOptions = {
 			delay: frameDelay(delays, frameIndex),
-			disposal: delta || transparentIndex === null ? 0 : 2,
+			disposal,
 			...(transparentIndex === null ? {} : { transparent: transparentIndex }),
 		};
 		if (delta) {
@@ -1940,7 +1974,7 @@ function writeLiteralLzwCodeStream(
 }
 
 function encodeRgbaAdvancedWithWasmScratch(
-	wasmCore: WasmCoreModule | WasmEncodeCoreModule,
+	wasmCore: WasmEncodeCoreModule,
 	frames: RgbaGifFrames,
 	frameByteSize: number,
 	width: number,
@@ -1997,7 +2031,7 @@ function tryEncodeLiteralLzwWithWasm(
 		return null;
 	}
 
-	const wasmCore = getEncoderWasmCoreModule();
+	const wasmCore = getWasmEncodeCoreModule();
 	if (!wasmCore) return null;
 	// Fixed-width 8-bit literals beat tiny bit-packed streams in the fast
 	// Wasm path through 64 colors. GIF permits a larger minimum code size than
@@ -2037,7 +2071,7 @@ function tryEncodeLiteralLzwWithWasm(
 }
 
 function encodeIndexedGifWithWasmScratch(
-	wasmCore: WasmCoreModule | WasmEncodeCoreModule,
+	wasmCore: WasmEncodeCoreModule,
 	indexStream: Uint8Array,
 	width: number,
 	height: number,

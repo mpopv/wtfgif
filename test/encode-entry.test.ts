@@ -62,9 +62,22 @@ describe("encode-only quality entry", () => {
 		const module = getWasmCoreModule();
 		if (!module) throw new Error("Expected initialized encode module.");
 		const prepare = vi.fn(module.prepare_quality_encoder_code);
-		const prepareEncode = vi.fn(
-			module.encode_rgba_quality_low_res_constant_delay_scratch_from_input,
-		);
+		const encode =
+			module.encode_rgba_quality_low_res_constant_delay_scratch_from_input;
+		let stableColors = 0;
+		const prepareEncode = vi.fn((...args: Parameters<typeof encode>) => {
+			const [bytes, width, height, count] = args;
+			if (width === 128 && height === 128 && count === 12) {
+				const start = reserve.mock.results[0]!.value;
+				const pixels = new Uint32Array(
+					module.wasm_memory().buffer,
+					start,
+					bytes / 4,
+				);
+				stableColors = new Set(pixels).size;
+			}
+			return encode(...args);
+		});
 		const prepareLargeEncode = vi.fn(
 			module.encode_rgba_quality_gif_constant_delay_scratch_from_input,
 		);
@@ -108,6 +121,7 @@ describe("encode-only quality entry", () => {
 				false,
 			);
 			expect(prepareEncode).toHaveBeenCalledTimes(23);
+			expect(stableColors).toBe(3);
 			// The frame-array pass runs the default smallest mode.
 			expect(prepareEncode).toHaveBeenLastCalledWith(
 				8,

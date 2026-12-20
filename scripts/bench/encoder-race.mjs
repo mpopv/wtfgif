@@ -62,7 +62,7 @@ const implementations = [
 		id: "omggif",
 		label: "image-q + omggif",
 		packageName: "omggif",
-		palette: "image-q rgbquant global palette over all opaque pixels",
+		palette: "image-q RGBQuant global palette over thresholded frames",
 	},
 	{
 		id: "gif.js",
@@ -105,7 +105,11 @@ const chrome = findChrome();
 const [{ stdout: commit }, { stdout: status }, packageLock] = await Promise.all(
 	[
 		execFileAsync("git", ["rev-parse", "HEAD"], { cwd: root }),
-		execFileAsync("git", ["status", "--porcelain"], { cwd: root }),
+		execFileAsync(
+			"git",
+			["status", "--porcelain", "--", ".", ":(exclude)benchmarks"],
+			{ cwd: root },
+		),
 		readFile(path.join(root, "package-lock.json")),
 	],
 );

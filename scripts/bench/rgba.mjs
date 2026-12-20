@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { root } from "../lib/paths.mjs";
 import { median } from "./lib/metrics.mjs";
+import { encodeImageQOmggif } from "./lib/rgba.mjs";
 
 const encoderEntry =
 	process.env.BENCH_WTFFIG_ENTRY === "root"
@@ -104,112 +105,6 @@ function measure(operation) {
 	return median(samples);
 }
 
-function pointColor(point) {
-	return (point.r << 16) | (point.g << 8) | point.b;
-}
-
-function padPalette(palette) {
-	const padded = [...palette];
-	if (padded.length < 2) padded.push(0);
-	while (padded.length < 256 && (padded.length & (padded.length - 1)) !== 0)
-		padded.push(0);
-	return padded;
-}
-
-function quantizeImageQGlobal(rgba) {
-	const pixelCount = rgba.length / 4;
-	const transparent = new Uint8Array(pixelCount);
-	let opaqueCount = 0;
-	for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-		if (rgba[pixel * 4 + 3] < alphaThreshold) transparent[pixel] = 1;
-		else opaqueCount += 1;
-	}
-	if (opaqueCount === 0) {
-		return {
-			indexed: new Uint8Array(pixelCount).fill(1),
-			palette: [0, 0],
-			transparentIndex: 1,
-		};
-	}
-	const opaqueRgba = new Uint8Array(opaqueCount * 4);
-	let opaqueOffset = 0;
-	for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-		if (transparent[pixel]) continue;
-		const source = pixel * 4;
-		const target = opaqueOffset * 4;
-		opaqueRgba[target] = rgba[source];
-		opaqueRgba[target + 1] = rgba[source + 1];
-		opaqueRgba[target + 2] = rgba[source + 2];
-		opaqueRgba[target + 3] = 255;
-		opaqueOffset += 1;
-	}
-	const points = ImageQ.utils.PointContainer.fromUint8Array(
-		opaqueRgba,
-		opaqueCount,
-		1,
-	);
-	const paletteObject = ImageQ.buildPaletteSync([points], {
-		paletteQuantization: "rgbquant",
-		colors: opaqueCount === pixelCount ? 256 : 255,
-	});
-	const quantized = ImageQ.applyPaletteSync(points, paletteObject, {
-		imageQuantization: "nearest",
-	});
-	const palette = paletteObject
-		.getPointContainer()
-		.getPointArray()
-		.map(pointColor);
-	const colorToIndex = new Map(palette.map((color, index) => [color, index]));
-	const quantizedColors = quantized.getPointArray();
-	const transparentIndex =
-		opaqueCount === pixelCount ? undefined : palette.length;
-	if (transparentIndex !== undefined) palette.push(0);
-	const indexed = new Uint8Array(pixelCount);
-	opaqueOffset = 0;
-	for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-		if (transparent[pixel]) indexed[pixel] = transparentIndex;
-		else {
-			indexed[pixel] =
-				colorToIndex.get(pointColor(quantizedColors[opaqueOffset])) ?? 0;
-			opaqueOffset += 1;
-		}
-	}
-	return { indexed, palette: padPalette(palette), transparentIndex };
-}
-
-function encodeOmggifIndexed(fixture, quantized) {
-	const output = new Uint8Array(
-		quantized.indexed.length * 2 + fixture.frameCount * 1024 + 8192,
-	);
-	const writer = new GifWriter(output, fixture.width, fixture.height, {
-		loop: 0,
-		palette: quantized.palette,
-	});
-	const framePixels = fixture.width * fixture.height;
-	for (let frame = 0; frame < fixture.frameCount; frame += 1) {
-		writer.addFrame(
-			0,
-			0,
-			fixture.width,
-			fixture.height,
-			quantized.indexed.subarray(
-				frame * framePixels,
-				(frame + 1) * framePixels,
-			),
-			{
-				delay: 10,
-				disposal: 2,
-				transparent: quantized.transparentIndex,
-			},
-		);
-	}
-	return output.slice(0, writer.end());
-}
-
-function encodeOmggifQuality(fixture) {
-	return encodeOmggifIndexed(fixture, quantizeImageQGlobal(fixture.rgba));
-}
-
 function encodeWtfgif(fixture) {
 	return encodeRgbaGifFrames({
 		alphaThreshold,
@@ -275,7 +170,13 @@ console.log(
 );
 console.log("fixture\timplementation\tmedian ms\tspeedup\tbytes\tPSNR dB");
 for (const fixture of fixtures) {
-	const omgRun = () => encodeOmggifQuality(fixture);
+	const omgRun = () =>
+		encodeImageQOmggif(
+			ImageQ,
+			GifWriter,
+			{ ...fixture, delay: 10 },
+			alphaThreshold,
+		);
 	const wtfRun = () => encodeWtfgif(fixture);
 	const omgOutput = omgRun();
 	const wtfOutput = wtfRun();

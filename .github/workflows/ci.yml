@@ -61,6 +61,7 @@ jobs:
       - run: npm run build:wasm
       - run: npm run build
       - run: npm run test:conformance:browsers
+      - run: npm run test:bundled-browser
 
   fuzz-smoke:
     runs-on: ubuntu-latest

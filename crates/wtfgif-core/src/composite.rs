@@ -161,29 +161,36 @@ pub(crate) fn decode_full_opaque_frames_direct(
         };
         let destination =
             &mut output[frame_index * canvas_pixels..(frame_index + 1) * canvas_pixels];
-        let destination_u32 = unsafe {
-            std::slice::from_raw_parts_mut(destination.as_mut_ptr().cast::<u32>(), canvas_pixels)
-        };
-        let image_data_slice;
-        if let Some(range) = single_image_data_range(data, frame.data_offset) {
-            image_data_slice = &data[range];
-        } else {
-            if image_data.capacity() < frame.data_length {
-                image_data.reserve(frame.data_length.saturating_sub(image_data.len()));
+        // The direct decoder writes in stream order. Interlaced frames need
+        // the row permutation in decode_frame_indices_reusing_output.
+        if !frame.interlaced {
+            let destination_u32 = unsafe {
+                std::slice::from_raw_parts_mut(
+                    destination.as_mut_ptr().cast::<u32>(),
+                    canvas_pixels,
+                )
+            };
+            let image_data_slice =
+                if let Some(range) = single_image_data_range(data, frame.data_offset) {
+                    &data[range]
+                } else {
+                    if image_data.capacity() < frame.data_length {
+                        image_data.reserve(frame.data_length.saturating_sub(image_data.len()));
+                    }
+                    collect_image_data_into(data, frame.data_offset, &mut image_data)?;
+                    image_data.as_slice()
+                };
+            if lzw_decode_to_pixels_copy_with_scratch(
+                frame.min_code_size,
+                image_data_slice,
+                palette,
+                destination_u32,
+                &mut lzw_scratch,
+            )
+            .is_ok()
+            {
+                continue;
             }
-            collect_image_data_into(data, frame.data_offset, &mut image_data)?;
-            image_data_slice = image_data.as_slice();
-        }
-        if lzw_decode_to_pixels_copy_with_scratch(
-            frame.min_code_size,
-            image_data_slice,
-            palette,
-            destination_u32,
-            &mut lzw_scratch,
-        )
-        .is_ok()
-        {
-            continue;
         }
         decode_frame_indices_reusing_output(
             data,

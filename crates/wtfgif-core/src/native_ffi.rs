@@ -275,7 +275,7 @@ pub unsafe extern "C" fn wtfgif_encode_rgba_fast(
 
 #[cfg(not(target_arch = "wasm32"))]
 #[no_mangle]
-/// Encodes RGBA frames with adaptive palette generation and literal LZW.
+/// Encodes RGBA frames with an adaptive palette and compact LZW.
 ///
 /// # Safety
 ///
@@ -291,6 +291,8 @@ pub unsafe extern "C" fn wtfgif_encode_rgba_quality(
     delay_count: usize,
     loop_count: i32,
     alpha_threshold: u8,
+    independent_frames: i32,
+    smallest: i32,
     encoded: *mut NativeEncodedGif,
 ) -> i32 {
     if rgba_stream.is_null() || encoded.is_null() || (delay_count != 0 && delays.is_null()) {
@@ -311,7 +313,10 @@ pub unsafe extern "C" fn wtfgif_encode_rgba_quality(
         DelaySource::PerFrame(delays),
         loop_count,
         alpha_threshold,
-        CompactOptions::default(),
+        CompactOptions {
+            independent_frames: independent_frames != 0,
+            smallest: smallest != 0,
+        },
         Vec::new(),
     ) else {
         return 0;
@@ -359,7 +364,6 @@ pub unsafe extern "C" fn wtfgif_encode_indexed_fast(
             palette_rgb,
             delay_source,
             loop_count,
-            None,
         )
     } else {
         encode_indexed_literal_gif_inner(

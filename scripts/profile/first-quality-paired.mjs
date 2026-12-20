@@ -9,7 +9,7 @@ const fixture = process.env.PROFILE_FIXTURE ?? "makeemoji-real";
 const baselinePath = process.env.PROFILE_WASM_BASELINE;
 const candidatePath = process.env.PROFILE_WASM_CANDIDATE;
 // Candidates are accepted by what they decode to, not by their bytes:
-//   pixels  (default) composited frames and delays must match the baseline
+//   pixels  (default) composited frames, delays, and loop count must match
 //   quality RGB PSNR and SSIM may fall by at most the configured tolerances
 //   none    no output check, for deliberate diagnostic comparisons
 const gate =
@@ -51,6 +51,7 @@ function run(name, wasmPath, measureQuality = false) {
 		cwd: root,
 		env: {
 			PROFILE_FIXTURE: fixture,
+			PROFILE_GATE: gate,
 			PROFILE_WASM_PATH: wasmPath,
 			PROFILE_JS_TIER:
 				(name === "candidate" &&

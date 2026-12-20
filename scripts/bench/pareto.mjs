@@ -67,7 +67,7 @@ for (const row of results) {
 }
 
 const receipt = {
-	schemaVersion: 1,
+	schemaVersion: 2,
 	createdAt: new Date().toISOString(),
 	benchmark: {
 		...boundary,

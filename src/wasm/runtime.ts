@@ -15,9 +15,11 @@ const runtime = createWasmModuleRuntime<WasmCoreModule>({
 			"./wasm-core-simd/wtfgif_core.js",
 			"../../crates/wtfgif-core/pkg-simd/wtfgif_core.js",
 		],
-		browserScalar: "./wasm-web/wtfgif_core.js",
-		browserSimd: "./wasm-web-simd/wtfgif_core.js",
 	},
+	loadBrowser: (simd) =>
+		simd
+			? import("./wasm-web-simd/wtfgif_core.js")
+			: import("./wasm-web/wtfgif_core.js"),
 });
 
 export type WasmWebModule = WasmWebBinding<WasmCoreModule>;

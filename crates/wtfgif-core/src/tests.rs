@@ -166,6 +166,39 @@ fn direct_full_opaque_compositing_matches_per_frame_decode() {
 }
 
 #[test]
+fn full_opaque_frames_can_mix_interlaced_and_linear_rows() {
+    let palette = [0, 1, 2, 3, 4, 5, 6, 7].map(|red| red << 16);
+    let mut gif = encode_indexed_literal_gif_inner(
+        &[0, 4, 2, 6, 1, 3, 5, 7, 7, 6, 5, 4, 3, 2, 1, 0],
+        1,
+        8,
+        2,
+        &palette,
+        DelaySource::Constant(0),
+        -1,
+        None,
+    )
+    .unwrap();
+    let first = parse_metadata(&gif).unwrap().frames[0].data_offset;
+    gif[first - 1] |= 0x40;
+    let metadata = parse_metadata(&gif).unwrap();
+    let expected: Vec<u32> = (0..8)
+        .chain((0..8).rev())
+        .map(|red| 0xff000000 | red)
+        .collect();
+    assert_eq!(decode_all_rgba(&gif).unwrap(), expected);
+    assert_eq!(
+        prepare_composited_frames_inner(&gif, &metadata, &[1, 1], PixelFormat::Rgba).unwrap(),
+        expected
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    assert_eq!(
+        decode_independent_frames_native(&gif, &metadata).unwrap(),
+        expected
+    );
+}
+
+#[test]
 fn prepares_composited_delta_stream() {
     let mut gif = ONE_PIXEL_TRANSPARENT_GIF.to_vec();
     gif[16] = 0xff;
@@ -461,7 +494,6 @@ fn encodes_indexed_delta_gif_frames() {
         &palette,
         DelaySource::Constant(4),
         0,
-        None,
     )
     .unwrap();
     let metadata = parse_metadata(&encoded).unwrap();
@@ -742,6 +774,37 @@ fn transparent_rgba_frames_restore_the_canvas() {
     let metadata = parse_metadata(&encoded).unwrap();
 
     assert!(metadata.frames.iter().all(|frame| frame.disposal == 2));
+}
+
+#[test]
+fn rgba_delta_clears_the_previous_pixel() {
+    let rgba = [255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255];
+    let delays = DelaySource::PerFrame(&[4, 8]);
+    for palette in [&[][..], &[0xff0000, 0x00ff00][..]] {
+        let exact = encode_rgba_gif_inner(&rgba, 2, 1, 2, palette, delays, 0, true, 128).unwrap();
+        let fast = encode_rgba_gif_advanced_inner(
+            &rgba,
+            2,
+            1,
+            2,
+            palette,
+            delays,
+            0,
+            true,
+            128,
+            RgbaQuantization::Fast,
+            RgbaPaletteMode::Global,
+        )
+        .unwrap();
+        for encoded in [exact, fast] {
+            let metadata = parse_metadata(&encoded).unwrap();
+            let frames =
+                prepare_all_composited_frames_inner(&encoded, &metadata, PixelFormat::Rgba)
+                    .unwrap();
+            assert_eq!(frames, [0xff0000ff, 0, 0, 0xff0000ff]);
+            assert_eq!(metadata.frames[1].disposal, 2);
+        }
+    }
 }
 
 #[test]

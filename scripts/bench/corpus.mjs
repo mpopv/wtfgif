@@ -61,7 +61,7 @@ const results = corpus.flatMap((value, fixtureIndex) => {
 });
 
 const receipt = {
-	schemaVersion: 3,
+	schemaVersion: 4,
 	createdAt: new Date().toISOString(),
 	benchmark: {
 		...boundary,

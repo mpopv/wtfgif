@@ -461,7 +461,6 @@ pub fn encode_indexed_literal_delta_gif(
         palette_rgb,
         DelaySource::Constant(delay),
         loop_count,
-        None,
     )
     .map_err(|message| js_error(&message))
 }
@@ -485,7 +484,6 @@ pub fn encode_indexed_literal_delta_gif_with_delays(
         palette_rgb,
         DelaySource::PerFrame(delays),
         loop_count,
-        None,
     )
     .map_err(|message| js_error(&message))
 }

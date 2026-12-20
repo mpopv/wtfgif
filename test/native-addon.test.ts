@@ -103,6 +103,32 @@ describe("one-off native addon API", () => {
 			new Uint16Array([3]),
 		);
 		expect(encodeRgbaQuality.mock.calls[0]?.[6]).toBe(128);
+		expect(encodeRgbaQuality.mock.calls[0]?.slice(7)).toEqual([false, true]);
+		encodeRgbaGifFrames({
+			width: 1,
+			height: 1,
+			frames: Uint8Array.of(0, 0, 0, 255),
+			backend: "native-addon",
+			independentFrames: true,
+			mode: "fastest",
+		});
+		expect(encodeRgbaQuality.mock.calls[1]?.slice(7)).toEqual([true, false]);
+	});
+
+	test("uses the installed quality encoder for both automatic selections", () => {
+		const encodeRgbaQuality = vi.fn(makeNativeAddon().encodeRgbaQuality);
+		setNativeAddonModule(makeNativeAddon({ encodeRgbaQuality }));
+		const options = {
+			width: 1,
+			height: 1,
+			frames: Uint8Array.of(0, 0, 0, 255),
+		};
+		encodeRgbaGifFrames(options);
+		encodeRgbaGifFrames({ ...options, backend: "auto" });
+		expect(encodeRgbaQuality).toHaveBeenCalledTimes(2);
+		expect(encodeRgbaQuality.mock.calls[0]).toEqual(
+			encodeRgbaQuality.mock.calls[1],
+		);
 	});
 
 	test("routes exact fast indexed delta encoding through the installed addon", () => {

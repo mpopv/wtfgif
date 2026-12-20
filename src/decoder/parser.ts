@@ -48,19 +48,21 @@ function parseApplicationExtension(
 	requireBytes(data, offset, 1, "application extension header");
 	const identifierLength = data[offset++]!;
 	requireBytes(data, offset, identifierLength, "application identifier");
-	const identifier = data.subarray(offset, offset + identifierLength);
+	const identifier =
+		identifierLength === GIF.NETSCAPE_LEN
+			? String.fromCharCode(...data.subarray(offset, offset + identifierLength))
+			: "";
 	offset += identifierLength;
-	const isNetscape =
-		identifierLength === 11 &&
-		String.fromCharCode(...identifier) === "NETSCAPE2.0";
+	const isLoopExtension =
+		identifier === "NETSCAPE2.0" || identifier === "ANIMEXTS1.0";
 	let loopCount: number | null = null;
 	while (true) {
 		requireBytes(data, offset, 1, "application extension data");
 		const length = data[offset++]!;
 		if (length === 0) break;
 		requireBytes(data, offset, length, "application extension data");
-		if (isNetscape && length >= 3 && data[offset] === 1) {
-			loopCount = readUint16(data, offset + 1, "NETSCAPE loop count");
+		if (isLoopExtension && length >= 3 && data[offset] === 1) {
+			loopCount = readUint16(data, offset + 1, "loop count");
 		}
 		offset += length;
 	}

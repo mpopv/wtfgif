@@ -308,8 +308,8 @@ for (let iteration = 0; iteration < repeat; iteration += 1) {
 		height,
 		frameCount,
 		10,
-		0,
-		179,
+		fixture.loop,
+		ALPHA_THRESHOLD,
 		independentFrames,
 	);
 }
@@ -323,10 +323,22 @@ const output = new Uint8Array(
 );
 const copiedOutput = performance.now();
 
-// Everything below runs after timing. The decoded hash lets paired runs accept
-// a candidate whose bytes differ but whose composited frames do not.
+// Check playback after timing. Include the loop count in the decoded hash.
 const decoded = decodeCompositedGif(output);
+if (process.env.PROFILE_GATE !== "none" && decoded.loopCount !== fixture.loop) {
+	throw new Error(
+		`${fixture.id}: expected loop count ${fixture.loop}, got ${decoded.loopCount}`,
+	);
+}
 const decodedHash = createHash("sha256");
+decodedHash.update(
+	JSON.stringify([
+		decoded.width,
+		decoded.height,
+		decoded.frameCount,
+		decoded.loopCount,
+	]),
+);
 decodedHash.update(decoded.pixels);
 decodedHash.update(new Uint8Array(decoded.delays.buffer));
 const quality =

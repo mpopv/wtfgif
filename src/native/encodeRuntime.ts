@@ -33,6 +33,8 @@ export interface NativeAddonModule {
 		delays: Uint16Array,
 		loopCount: number,
 		alphaThreshold: number,
+		independentFrames: boolean,
+		smallest: boolean,
 	) => Uint8Array;
 	reencodeGifFast: (gifData: Uint8Array) => Uint8Array;
 }

@@ -17,7 +17,7 @@ const ANIMEXTS_APPLICATION_ID = [
 interface CompiledFrameLayout {
 	readonly imageOffset: number;
 	readonly imageEndOffset: number;
-	readonly controlOffset: number | null;
+	readonly frameOffset: number;
 	readonly controlEndOffset: number | null;
 	readonly delayOffset: number | null;
 	readonly delay: number;
@@ -371,7 +371,8 @@ function parseGif(input: GifBinary): CompiledLayout {
 			frames.push({
 				imageOffset: blockOffset,
 				imageEndOffset,
-				controlOffset: pendingControlOffset,
+				// The image starts the frame when it has no graphic control extension.
+				frameOffset: pendingControlOffset ?? blockOffset,
 				controlEndOffset: pendingControlEndOffset,
 				delayOffset: pendingDelayOffset,
 				delay: pendingDelay,
@@ -539,10 +540,10 @@ function getFrameReorderError(
 
 	for (let index = 0; index < frames.length; index++) {
 		const frame = frames[index]!;
-		if (frame.controlOffset === null || frame.controlEndOffset === null) {
-			return `frame ${index} has no graphic control block`;
-		}
-		if (frame.controlEndOffset !== frame.imageOffset) {
+		if (
+			frame.controlEndOffset !== null &&
+			frame.controlEndOffset !== frame.imageOffset
+		) {
 			return `frame ${index} has extensions between its control and image`;
 		}
 		if (!frame.isFullCanvas) {
@@ -551,10 +552,7 @@ function getFrameReorderError(
 		if (frame.disposal > 3) {
 			return `frame ${index} uses reserved disposal ${frame.disposal}`;
 		}
-		if (
-			index > 0 &&
-			frames[index - 1]!.imageEndOffset !== frame.controlOffset
-		) {
+		if (index > 0 && frames[index - 1]!.imageEndOffset !== frame.frameOffset) {
 			return `frame ${index} is separated by anchored metadata`;
 		}
 	}
@@ -669,12 +667,12 @@ function materializeFrameOrder(
 ): Uint8Array {
 	const firstFrame = layout.frames[0]!;
 	const lastFrame = layout.frames[layout.frames.length - 1]!;
-	const prefixEnd = firstFrame.controlOffset!;
+	const prefixEnd = firstFrame.frameOffset;
 	const suffixStart = lastFrame.imageEndOffset;
 	let outputLength = prefixEnd + (layout.source.length - suffixStart);
 	for (const frameIndex of order) {
 		const frame = layout.frames[frameIndex]!;
-		outputLength += frame.imageEndOffset - frame.controlOffset!;
+		outputLength += frame.imageEndOffset - frame.frameOffset;
 		if (!Number.isSafeInteger(outputLength)) {
 			throw new RangeError("Reordered GIF would be too large.");
 		}
@@ -687,7 +685,7 @@ function materializeFrameOrder(
 	for (const frameIndex of order) {
 		const frame = layout.frames[frameIndex]!;
 		const atom = layout.source.subarray(
-			frame.controlOffset!,
+			frame.frameOffset,
 			frame.imageEndOffset,
 		);
 		output.set(atom, outputPosition);

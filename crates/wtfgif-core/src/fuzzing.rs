@@ -272,20 +272,14 @@ pub fn fuzz_roundtrip(data: &[u8]) {
             "frame {frame} indices"
         );
     }
-    let transparent = (palette_size < 256).then_some(palette_size as u8);
-    let mut padded_palette = palette.clone();
-    if transparent.is_some() {
-        padded_palette.push(0);
-    }
     let delta = encode_indexed_literal_delta_gif_inner(
         &indices,
         width,
         height,
         frame_count,
-        &padded_palette,
+        &palette,
         delays,
         loop_count,
-        transparent,
     )
     .expect("bounded indexed input must delta-encode");
     let delta_metadata = parse_metadata(&delta).expect("delta output must parse");

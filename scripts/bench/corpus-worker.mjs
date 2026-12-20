@@ -8,30 +8,32 @@ if (process.env.WTFGIF_CORPUS_WORKER !== "1") {
 }
 
 const [implementation, fixtureId] = process.argv.slice(2);
+const adapter = implementations[implementation];
+if (!adapter) throw new Error(`Unknown implementation: ${implementation}`);
+
+const initializeStarted = performance.now();
+const runtime = await adapter.initialize();
+const initializeMs = performance.now() - initializeStarted;
+
 const value = loadBenchmarkCorpus({
 	includeStress: process.env.BENCH_CORPUS_INCLUDE_STRESS === "1",
 }).find((fixture) => fixture.id === fixtureId);
 if (!value) throw new Error(`Unknown corpus fixture: ${fixtureId}`);
-
-const adapter = implementations[implementation];
-if (!adapter) throw new Error(`Unknown implementation: ${implementation}`);
 
 const benchmarkValue = adapter.frameArrays
 	? {
 			...value,
 			frames: Array.from({ length: value.frameCount }, (_, frame) => {
 				const frameByteSize = value.width * value.height * 4;
-				return value.rgba.slice(
-					frame * frameByteSize,
-					(frame + 1) * frameByteSize,
+				return new Uint8Array(
+					value.rgba.subarray(
+						frame * frameByteSize,
+						(frame + 1) * frameByteSize,
+					),
 				);
 			}),
 		}
 	: value;
-
-const initializeStarted = performance.now();
-const runtime = await adapter.initialize();
-const initializeMs = performance.now() - initializeStarted;
 
 const cacheEviction = new Uint8Array(64 * 1024 * 1024);
 cacheEviction.fill(1);

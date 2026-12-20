@@ -5,7 +5,6 @@ import { join, relative } from "node:path";
 import { root } from "../../lib/paths.mjs";
 
 const require = createRequire(import.meta.url);
-const { GifReader } = require("omggif");
 
 export const ALPHA_THRESHOLD = 179;
 
@@ -36,6 +35,7 @@ function fixture({
 		frameCount,
 		rgba,
 		delay,
+		loop: 0,
 		source,
 	};
 }
@@ -313,6 +313,8 @@ function resizeNearest(source, sourceWidth, sourceHeight, width, height) {
 }
 
 function makePhotographicFixture() {
+	// Load the decoder only after the worker measures package initialization.
+	const { GifReader } = require("omggif");
 	const path = join(root, "test", "gifs", "Dramatic Chipmunk GIF.gif");
 	const bytes = readFileSync(path);
 	const reader = new GifReader(bytes);
@@ -384,6 +386,7 @@ export function corpusManifestEntry(value) {
 		width: value.width,
 		height: value.height,
 		frameCount: value.frameCount,
+		loop: value.loop,
 		pixelCount: value.width * value.height * value.frameCount,
 		rgbaSha256: sha256(value.rgba),
 		source: value.source,

@@ -171,23 +171,20 @@ pub(crate) fn deinterlace_frame_indices(
         return Ok(linear);
     }
 
-    let frame_size = usize::from(frame.width) * usize::from(frame.height);
-    let mut deinterlaced = vec![0; frame_size];
     let width = usize::from(frame.width);
     let height = usize::from(frame.height);
+    if linear.len() != width * height {
+        return Err("Decoded frame length does not match dimensions".to_string());
+    }
+    let mut deinterlaced = vec![0; linear.len()];
     let mut src = 0usize;
 
     for (y_start, y_stride) in [(0usize, 8usize), (4, 8), (2, 4), (1, 2)] {
         let mut row = y_start;
         while row < height {
             let dst = row * width;
-            for x in 0..width {
-                if src >= linear.len() {
-                    return Ok(deinterlaced);
-                }
-                deinterlaced[dst + x] = linear[src];
-                src += 1;
-            }
+            deinterlaced[dst..dst + width].copy_from_slice(&linear[src..src + width]);
+            src += width;
             row += y_stride;
         }
     }

@@ -62,6 +62,34 @@ export let encodeRgbaGifFrames: (
 	options: EncodeRgbaGifFramesOptions,
 ) => Uint8Array = encodeRgbaGifFramesUnprepared;
 
+// Each warmup pattern repeats. Generate one period, then double the filled
+// region with each copy. copyWithin truncates the last copy at the end.
+function repeatPattern(pixels: Uint32Array, period: number): void {
+	for (let filled = period; filled < pixels.length; filled *= 2) {
+		pixels.copyWithin(filled, 0, filled);
+	}
+}
+
+function fillHistogram(
+	pixels: Uint32Array,
+	colors: number,
+	clearStart?: number,
+): void {
+	for (let pixel = 0; pixel < colors; pixel += 1) {
+		const cell = (pixel * 4051) % colors;
+		const red = ((cell >> 8) << 4) | 8;
+		const green = (((cell >> 4) & 15) << 4) | 8;
+		const blue = ((cell & 15) << 4) | 8;
+		pixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
+	}
+	repeatPattern(pixels, colors);
+	if (clearStart !== undefined) {
+		for (let pixel = clearStart; pixel < pixels.length; pixel += 31) {
+			pixels[pixel] = 0;
+		}
+	}
+}
+
 function prepareQualityEncoderRuntime(
 	module: WasmQualityCoreModule,
 	memory: WebAssembly.Memory,
@@ -72,13 +100,14 @@ function prepareQualityEncoderRuntime(
 		inputPointer,
 		QUALITY_LARGE_TIER_PIXEL_COUNT,
 	);
-	for (let pixel = 0; pixel < largeTierPixels.length; pixel += 1) {
+	for (let pixel = 0; pixel < 32768; pixel += 1) {
 		const cell = (pixel * 32429) & 32767;
 		const red = ((cell >> 10) << 3) | 4;
 		const green = (((cell >> 5) & 31) << 3) | 4;
 		const blue = ((cell & 31) << 3) | 4;
 		largeTierPixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
 	}
+	repeatPattern(largeTierPixels, 32768);
 	module.encode_rgba_quality_gif_constant_delay_scratch_from_input(
 		QUALITY_LARGE_TIER_PIXEL_COUNT * 4,
 		1001,
@@ -99,7 +128,7 @@ function prepareQualityEncoderRuntime(
 	// Tier the split-pair histogram loop with one fixed opaque encode. The
 	// ordinary mixed-alpha preparation immediately below remains last so this
 	// does not displace its shared hot state.
-	for (let pixel = 0; pixel < QUALITY_TIER_PIXEL_COUNT; pixel += 1) {
+	for (let pixel = 0; pixel < 2048 * 2; pixel += 1) {
 		const pair = pixel >> 1;
 		const split = pair % 4 === 2 ? pixel & 1 : 0;
 		const cell = (pair * 73 + split) & 2047;
@@ -108,6 +137,7 @@ function prepareQualityEncoderRuntime(
 		const blue = ((cell & 15) << 4) | 8;
 		tierPixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
 	}
+	repeatPattern(tierPixels, 2048 * 2);
 	module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
 		QUALITY_TIER_PIXEL_COUNT * 4,
 		128,
@@ -122,17 +152,7 @@ function prepareQualityEncoderRuntime(
 	// Tier the ordinary leading-opaque mixed-alpha scanner separately from the
 	// clear-canvas scanner below. Both feeds are source-independent and the
 	// clear-canvas feed remains last so its reusable data state is unchanged.
-	for (let pixel = 0; pixel < tierPixels.length; pixel += 1) {
-		if (pixel % 31 === 1) {
-			tierPixels[pixel] = 0;
-			continue;
-		}
-		const cell = (pixel * 4051) & 2047;
-		const red = ((cell >> 8) << 4) | 8;
-		const green = (((cell >> 4) & 15) << 4) | 8;
-		const blue = ((cell & 15) << 4) | 8;
-		tierPixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
-	}
+	fillHistogram(tierPixels, 2048, 1);
 	module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
 		QUALITY_TIER_PIXEL_COUNT * 4,
 		128,
@@ -147,13 +167,7 @@ function prepareQualityEncoderRuntime(
 	// Tier the normal-resolution Wu planner used once a 4-bit histogram has
 	// more than 2,048 occupied cells. Unequal deterministic cell counts avoid
 	// the separate Cartesian-grid shortcut.
-	for (let pixel = 0; pixel < tierPixels.length; pixel += 1) {
-		const cell = (pixel * 4051) % 2560;
-		const red = ((cell >> 8) << 4) | 8;
-		const green = (((cell >> 4) & 15) << 4) | 8;
-		const blue = ((cell & 15) << 4) | 8;
-		tierPixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
-	}
+	fillHistogram(tierPixels, 2560);
 	module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
 		QUALITY_TIER_PIXEL_COUNT * 4,
 		128,
@@ -165,17 +179,7 @@ function prepareQualityEncoderRuntime(
 		false,
 		false,
 	);
-	for (let pixel = 0; pixel < tierPixels.length; pixel += 1) {
-		if (pixel % 31 === 0) {
-			tierPixels[pixel] = 0;
-			continue;
-		}
-		const cell = (pixel * 4051) & 2047;
-		const red = ((cell >> 8) << 4) | 8;
-		const green = (((cell >> 4) & 15) << 4) | 8;
-		const blue = ((cell & 15) << 4) | 8;
-		tierPixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
-	}
+	fillHistogram(tierPixels, 2048, 0);
 	// Four source-independent calls consistently reach V8's faster optimized
 	// tier for the shared mixed/opaque planner without retaining image data.
 	// Fewer calls leave MakeEmoji/transparency slower; more calls are neutral.
@@ -292,12 +296,18 @@ function prepareQualityEncoderRuntime(
 	// A larger three-color animation finishes tiering the small exact-palette
 	// call graph without reading or retaining any user pixels.
 	const stablePixelCount = 128 * 128 * 12;
-	for (let pixel = 0; pixel < stablePixelCount; pixel += 1) {
+	const stablePixels = new Uint32Array(
+		memory.buffer,
+		inputPointer,
+		stablePixelCount,
+	);
+	for (let pixel = 0; pixel < 128 * 128 * 3; pixel += 1) {
 		const x = pixel & 127;
 		const y = (pixel >> 7) & 127;
 		const frame = pixel >> 14;
-		tierPixels[pixel] = exactPalette[((x >> 4) + (y >> 4) + frame) % 3]!;
+		stablePixels[pixel] = exactPalette[((x >> 4) + (y >> 4) + frame) % 3]!;
 	}
+	repeatPattern(stablePixels, 128 * 128 * 3);
 	module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
 		stablePixelCount * 4,
 		128,
@@ -411,7 +421,7 @@ function encodeRgbaGifFramesPrepared(
 			delay !== (requestedDelay ?? 0) ||
 			delay >>> 0 > 65535 ||
 			loop !== requestedLoop ||
-			(loop !== -1 && loop >>> 0 > 65535) ||
+			(options.loop != null && loop >>> 0 > 65535) ||
 			alphaThreshold !== requestedAlphaThreshold ||
 			alphaThreshold >>> 0 > 255
 		) {
@@ -490,11 +500,7 @@ function throwInvalidContiguousOptions(
 	if (typeof options.delay === "number") {
 		checkedU16(options.delay, "Delay invalid.");
 	}
-	if (
-		options.loop !== undefined &&
-		options.loop !== null &&
-		options.loop !== -1
-	) {
+	if (options.loop != null) {
 		checkedU16(options.loop, "Loop count invalid.");
 	}
 	checkedU8(

@@ -51,6 +51,7 @@ const invalidCases: [string, Partial<RgbaOptions>, RegExp][] = [
 	["fractional per-frame delay", { delay: [10, 2.5] }, /Delay invalid/],
 	["loop that wraps to forever", { loop: 2 ** 32 }, /Loop count invalid/],
 	["fractional loop", { loop: 1.5 }, /Loop count invalid/],
+	["negative loop", { loop: -1 }, /Loop count invalid/],
 	[
 		"fractional alpha threshold",
 		{ alphaThreshold: 127.5 },

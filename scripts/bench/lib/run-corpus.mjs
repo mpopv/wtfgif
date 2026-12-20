@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { root } from "../../lib/paths.mjs";
 import { implementations as adapters } from "./adapters.mjs";
 import { ALPHA_THRESHOLD, sha256 } from "./corpus.mjs";
-import { percentile, validateAndMeasure } from "./metrics.mjs";
+import { median, percentile, validateAndMeasure } from "./metrics.mjs";
 import {
 	alternatingOrder,
 	assertStableOutput,
@@ -18,7 +18,9 @@ const worker = join(root, "scripts", "bench", "corpus-worker.mjs");
 
 export const boundary = {
 	boundary:
-		"First user-input RGBA-to-complete-GIF call in a fresh process after package loading, each library's source-independent initialization, and 64 MiB unrelated-memory cache eviction; zero fixture-derived warmups.",
+		"Time the first RGBA-to-GIF call after package loading, initialization, and 64 MiB cache eviction. No warmup uses the input frames.",
+	startup:
+		"Add package loading and initialization to the first encode in each process. Exclude process launch, input preparation, and cache eviction.",
 	inputLayout:
 		"wtfgif receives one independently allocated RGBA typed array per frame; the other libraries receive contiguous RGBA. Inputs are created before cache eviction and timing.",
 	cacheEvictionBytes: 64 * 1024 * 1024,
@@ -83,22 +85,26 @@ export function benchmarkFixture({
 			strict,
 		});
 		const rawSamples = samples.get(implementation);
+		const initializeSamplesMs = initializeSamples.get(implementation);
+		const firstGifSamples = rawSamples.map(
+			(encodeMs, index) => initializeSamplesMs[index] + encodeMs,
+		);
 		return {
 			fixtureId: value.id,
 			implementation,
 			firstObservedMs: rawSamples[0],
 			samplesMs: rawSamples,
-			medianMs: percentile(rawSamples, 0.5),
+			medianMs: median(rawSamples),
 			p95Ms: percentile(rawSamples, 0.95),
-			initializeMedianMs: percentile(
-				initializeSamples.get(implementation),
-				0.5,
-			),
+			initializeSamplesMs,
+			initializeMedianMs: median(initializeSamplesMs),
+			firstGifMedianMs: median(firstGifSamples),
 			bytes: firstRun.bytes,
 			outputSha256: firstRun.outputSha256,
 			quality: {
 				alphaAgreementPercent: quality.alphaAgreementPercent,
 				delaysExact: quality.delaysExact,
+				loopCount: quality.loopCount,
 				opaquePixels: quality.opaquePixels,
 				psnrDb: Number.isFinite(quality.psnrDb) ? quality.psnrDb : null,
 				losslessOpaqueRgb: !Number.isFinite(quality.psnrDb),

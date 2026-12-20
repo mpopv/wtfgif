@@ -3,6 +3,8 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { encodeImageQOmggif, thresholdAlpha } from "./rgba.mjs";
+
 const require = createRequire(import.meta.url);
 const SHARP_DEFAULT_EFFORT = 7;
 let wtfgif;
@@ -17,11 +19,11 @@ let gifski;
 let vips;
 let magick;
 let ffmpeg;
-// Color used for transparent pixels by encoders without alpha support.
+// These encoders use a color key and read the alpha channel.
 const TRANSPARENT_KEY = 0x00ff01;
 
 // Every implementation receives the same RGBA frames and alpha threshold,
-// discovers its own global palette, and returns a complete GIF. Package
+// selects its own colors, and returns a complete GIF. Package
 // loading happens in initialize(), outside the timed encode.
 export const implementations = {
 	wtfgif: {
@@ -57,12 +59,13 @@ export const implementations = {
 	"image-q-rgbquant+omggif": {
 		label: "image-q + omggif",
 		configuration:
-			"global image-q rgbquant palette, nearest mapping, and omggif LZW",
+			"image-q RGBQuant global palette over thresholded frames, nearest mapping, and omggif LZW",
 		initialize: () => {
 			ImageQ = require("image-q");
 			({ GifWriter } = require("omggif"));
 		},
-		encode: encodeImageQOmggif,
+		encode: (value, alphaThreshold) =>
+			encodeImageQOmggif(ImageQ, GifWriter, value, alphaThreshold),
 	},
 	gifenc: {
 		label: "gifenc",
@@ -97,7 +100,7 @@ export const implementations = {
 	"gif-encoder-2": {
 		label: "gif-encoder-2",
 		configuration:
-			"gif-encoder-2 defaults (NeuQuant), transparent pixels as a color key",
+			"gif-encoder-2 defaults (NeuQuant), binary alpha with a transparent color key",
 		initialize: () => {
 			GifEncoder2 = require("gif-encoder-2");
 		},
@@ -107,7 +110,7 @@ export const implementations = {
 	gifencoder: {
 		label: "gifencoder",
 		configuration:
-			"gifencoder defaults (NeuQuant), transparent pixels as a color key",
+			"gifencoder defaults (NeuQuant), binary alpha with a transparent color key",
 		initialize: () => {
 			GifEncoder = require("gifencoder");
 		},
@@ -116,7 +119,7 @@ export const implementations = {
 	},
 	"gifski-wasm": {
 		label: "gifski-wasm",
-		configuration: "gifski-wasm defaults (quality 90), alpha thresholded first",
+		configuration: "gifski-wasm defaults, alpha thresholded first",
 		initialize: initializeGifski,
 		encode: encodeGifski,
 	},
@@ -187,19 +190,6 @@ function frameDelays(value) {
 	);
 }
 
-/** Binary alpha at the threshold, with transparent pixels cleared to zero. */
-function thresholdAlpha(rgba, alphaThreshold, Output = Uint8Array) {
-	const output = new Output(rgba.length);
-	for (let offset = 0; offset < rgba.length; offset += 4) {
-		if (rgba[offset + 3] < alphaThreshold) continue;
-		output[offset] = rgba[offset];
-		output[offset + 1] = rgba[offset + 1];
-		output[offset + 2] = rgba[offset + 2];
-		output[offset + 3] = 255;
-	}
-	return output;
-}
-
 export function encodeWtfgif(value, alphaThreshold, options = {}) {
 	if (!wtfgif) throw new Error("Benchmark adapters have not been initialized");
 	return wtfgif.encodeRgbaGifFrames({
@@ -212,111 +202,6 @@ export function encodeWtfgif(value, alphaThreshold, options = {}) {
 		width: value.width,
 		...options,
 	});
-}
-
-function pointColor(point) {
-	return (point.r << 16) | (point.g << 8) | point.b;
-}
-
-function padPalette(palette) {
-	const padded = [...palette];
-	if (padded.length < 2) padded.push(0);
-	while (padded.length < 256 && (padded.length & (padded.length - 1)) !== 0) {
-		padded.push(0);
-	}
-	return padded;
-}
-
-function quantizeImageQGlobal(rgba, alphaThreshold) {
-	const pixelCount = rgba.length / 4;
-	const transparent = new Uint8Array(pixelCount);
-	let opaqueCount = 0;
-	for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-		if (rgba[pixel * 4 + 3] < alphaThreshold) transparent[pixel] = 1;
-		else opaqueCount += 1;
-	}
-	if (opaqueCount === 0) {
-		return {
-			indexed: new Uint8Array(pixelCount).fill(1),
-			palette: [0, 0],
-			transparentIndex: 1,
-		};
-	}
-
-	const opaqueRgba = new Uint8Array(opaqueCount * 4);
-	let opaqueOffset = 0;
-	for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-		if (transparent[pixel]) continue;
-		const source = pixel * 4;
-		const target = opaqueOffset * 4;
-		opaqueRgba[target] = rgba[source];
-		opaqueRgba[target + 1] = rgba[source + 1];
-		opaqueRgba[target + 2] = rgba[source + 2];
-		opaqueRgba[target + 3] = 255;
-		opaqueOffset += 1;
-	}
-
-	const points = ImageQ.utils.PointContainer.fromUint8Array(
-		opaqueRgba,
-		opaqueCount,
-		1,
-	);
-	const paletteObject = ImageQ.buildPaletteSync([points], {
-		paletteQuantization: "rgbquant",
-		colors: opaqueCount === pixelCount ? 256 : 255,
-	});
-	const quantized = ImageQ.applyPaletteSync(points, paletteObject, {
-		imageQuantization: "nearest",
-	});
-	const palette = paletteObject
-		.getPointContainer()
-		.getPointArray()
-		.map(pointColor);
-	const colorToIndex = new Map(palette.map((color, index) => [color, index]));
-	const quantizedColors = quantized.getPointArray();
-	const transparentIndex =
-		opaqueCount === pixelCount ? undefined : palette.length;
-	if (transparentIndex !== undefined) palette.push(0);
-	const indexed = new Uint8Array(pixelCount);
-	opaqueOffset = 0;
-	for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-		if (transparent[pixel]) indexed[pixel] = transparentIndex;
-		else {
-			indexed[pixel] =
-				colorToIndex.get(pointColor(quantizedColors[opaqueOffset])) ?? 0;
-			opaqueOffset += 1;
-		}
-	}
-	return { indexed, palette: padPalette(palette), transparentIndex };
-}
-
-export function encodeImageQOmggif(value, alphaThreshold) {
-	if (!ImageQ || !GifWriter) {
-		throw new Error("Benchmark adapter has not been initialized");
-	}
-	const quantized = quantizeImageQGlobal(value.rgba, alphaThreshold);
-	const output = new Uint8Array(
-		quantized.indexed.length * 2 + value.frameCount * 1024 + 8192,
-	);
-	const writer = new GifWriter(output, value.width, value.height, {
-		loop: 0,
-		palette: quantized.palette,
-	});
-	const framePixels = value.width * value.height;
-	for (let frameIndex = 0; frameIndex < value.frameCount; frameIndex += 1) {
-		const frame = quantized.indexed.subarray(
-			frameIndex * framePixels,
-			(frameIndex + 1) * framePixels,
-		);
-		writer.addFrame(0, 0, value.width, value.height, frame, {
-			delay: delayAt(value.delay, frameIndex),
-			disposal: 2,
-			...(quantized.transparentIndex === undefined
-				? {}
-				: { transparent: quantized.transparentIndex }),
-		});
-	}
-	return output.slice(0, writer.end());
 }
 
 function encodeGifenc(value, alphaThreshold) {
@@ -448,7 +333,6 @@ function encodeNeuQuant(Encoder, value, alphaThreshold, setDelayFirst) {
 			keyed[offset + 1] = (TRANSPARENT_KEY >> 8) & 255;
 			keyed[offset + 2] = TRANSPARENT_KEY & 255;
 		}
-		keyed[offset + 3] = 255;
 	}
 	const encoder = new Encoder(width, height);
 	if (setDelayFirst) encoder.setDelay(delayAt(value.delay, 0) * 10);
@@ -489,7 +373,7 @@ function encodeGifski(value, alphaThreshold) {
 		width,
 		height,
 		frameDurations: frameDelays(value).map((delay) => delay * 10),
-		repeat: 0,
+		// Omit repeat for infinite playback. Zero plays the animation once.
 	});
 }
 

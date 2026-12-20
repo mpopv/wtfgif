@@ -1,9 +1,8 @@
 import { createRequire } from "node:module";
-import ssimPackage from "ssim.js";
 
 const require = createRequire(import.meta.url);
 const { GifReader } = require("omggif");
-const { ssim } = ssimPackage;
+const { ssim } = require("ssim.js");
 
 function clearRect(canvas, screenWidth, info) {
 	for (let y = info.y; y < info.y + info.height; y += 1) {
@@ -40,6 +39,7 @@ export function decodeCompositedGif(bytes) {
 		width: reader.width,
 		height: reader.height,
 		frameCount: reader.numFrames(),
+		loopCount: reader.loopCount(),
 		delays,
 		pixels,
 	};
@@ -64,10 +64,8 @@ function blackComposite(frame, alphaThreshold) {
 
 /**
  * Decode a GIF, check it against the source, and measure its quality. Strict
- * mode rejects any delay or binary-alpha difference. Lenient mode, for
- * encoders that cannot keep exact transparency or timing, records them
- * instead; a pixel decoded transparent where the source is opaque counts as
- * black in PSNR.
+ * mode checks the loop count, frame delays, and binary alpha. Lenient mode
+ * records differences. PSNR counts lost opaque pixels as black.
  */
 export function validateAndMeasure(
 	bytes,
@@ -82,6 +80,11 @@ export function validateAndMeasure(
 	if (decoded.frameCount !== value.frameCount) {
 		throw new Error(
 			`${value.id}: decoded frame count does not match the source`,
+		);
+	}
+	if (strict && decoded.loopCount !== value.loop) {
+		throw new Error(
+			`${value.id}: expected loop count ${value.loop}, got ${decoded.loopCount}`,
 		);
 	}
 	let delaysExact = true;
@@ -143,6 +146,7 @@ export function validateAndMeasure(
 
 	return {
 		alphaAgreementPercent: (alphaMatches / (value.rgba.length / 4)) * 100,
+		loopCount: decoded.loopCount,
 		delaysExact,
 		opaquePixels,
 		psnrDb,
@@ -164,9 +168,11 @@ export function percentileNearest(values, quantile) {
 }
 
 export function median(values) {
-	return values.toSorted((left, right) => left - right)[
-		Math.floor(values.length / 2)
-	];
+	const sorted = values.toSorted((left, right) => left - right);
+	const middle = Math.floor(sorted.length / 2);
+	return sorted.length % 2
+		? sorted[middle]
+		: (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 export function geometricMean(values) {

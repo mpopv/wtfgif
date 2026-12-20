@@ -5,7 +5,7 @@
 // for bitstream, layout, and speed changes that must not alter pixels.
 //
 // The quality gate is for palette or mapping changes that may choose
-// different pixels. Shape, delays, and binary alpha must still be exact, and
+// different pixels. Shape, delays, loop count, and binary alpha must be exact.
 // RGB PSNR and SSIM may fall by at most the configured tolerances.
 //
 //   EQUIVALENCE_BASELINE=path/to/baseline/dist npm run validate:equivalence
@@ -68,7 +68,7 @@ for (const value of corpus) {
 		frameCount: value.frameCount,
 		frames: value.rgba,
 		height: value.height,
-		loop: 0,
+		loop: value.loop,
 		width: value.width,
 	};
 	const before = baseline.encodeRgbaGifFrames(options);
@@ -76,7 +76,7 @@ for (const value of corpus) {
 		...options,
 		...candidateOptions,
 	});
-	// Both throw unless shape, frame count, delays, and binary alpha are exact.
+	// Both outputs must match the requested loop count, delays, shape, and alpha.
 	const beforeQuality = validateAndMeasure(before, value, ALPHA_THRESHOLD);
 	const afterQuality = validateAndMeasure(after, value, ALPHA_THRESHOLD);
 	const pixelsMatch = sameBytes(

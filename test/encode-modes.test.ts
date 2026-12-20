@@ -7,6 +7,7 @@ import {
 	initializeWasmGlobally as initializeEncodeWasm,
 } from "../src/encode";
 import {
+	compileGif,
 	encodeRgbaGifFrames as encodeGeneral,
 	GifReader,
 	initializeWasmGlobally,
@@ -68,12 +69,31 @@ describe.each([
 				});
 				expectGifSemanticsEqual(smallest, fastest);
 				expect(smallest.length).toBeLessThanOrEqual(fastest.length);
+				if (independentFrames) {
+					expect(compileGif(smallest).canReorderFrames).toBe(true);
+					expect(compileGif(fastest).canReorderFrames).toBe(true);
+				}
 			},
 		);
 
 		test("defaults to the smallest mode", () => {
 			expect(encode(base)).toStrictEqual(encode({ ...base, mode: "smallest" }));
 		});
+	});
+
+	test("uses a full second frame only when independence is requested", () => {
+		const first = new Uint8Array(16 * 16 * 4).fill(255);
+		const second = first.slice();
+		second[0] = 0;
+		const base = { width: 16, height: 16, frames: [first, second], delay: 7 };
+		for (const independentFrames of [false, true]) {
+			const bytes = encode({ ...base, independentFrames });
+			const info = new OmggifReader(bytes).frameInfo(1);
+			expect([info.width, info.height]).toEqual(
+				independentFrames ? [16, 16] : [1, 1],
+			);
+			expect(compileGif(bytes).canReorderFrames).toBe(independentFrames);
+		}
 	});
 
 	test("rejects an unknown mode", () => {
@@ -89,6 +109,20 @@ describe.each([
 });
 
 describe("smallest mode", () => {
+	test("the full API rejects contradictory frame options", () => {
+		for (const delta of [false, true]) {
+			expect(() =>
+				encodeGeneral({
+					width: 1,
+					height: 1,
+					frames: Uint8Array.of(255, 0, 0, 255),
+					delta,
+					independentFrames: delta,
+				}),
+			).toThrow(/conflict/);
+		}
+	});
+
 	test("halves MakeEmoji", () => {
 		const options = { width: 128, height: 128, frames: makeEmoji, delay: 10 };
 		const fastest = encodeQuality({ ...options, mode: "fastest" });

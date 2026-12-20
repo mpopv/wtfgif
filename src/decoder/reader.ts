@@ -24,9 +24,17 @@ import {
 	pixelsEqual,
 } from "../utils/pixels";
 import { concatSubBlocks } from "../utils/subblocks";
-import { prepareWasmCoreFrames } from "../wasm/coreBackend";
+import { visitWasmCompositedFrames } from "../wasm/coreBackend";
 import { getWasmCoreModule } from "../wasm/runtime";
 import { parseGif } from "./parser";
+
+// Each GIF interlace pass starts at a row and advances by a fixed stride.
+const INTERLACE_PASSES = [
+	[0, 8],
+	[4, 8],
+	[2, 4],
+	[1, 2],
+] as const;
 
 type NormalizedPrepareFramesOptions = PrepareFramesOptions & {
 	format: PreparedFrameFormat;
@@ -49,7 +57,8 @@ export class GifReader {
 	private readonly globalPaletteSize: number | null;
 	private globalPal32rgba: Uint32Array | undefined;
 	private globalPal32bgra: Uint32Array | undefined;
-	private globalPal32TransparentIndex: number | null | undefined;
+	private globalPal32rgbaTransparentIndex: number | null | undefined;
+	private globalPal32bgraTransparentIndex: number | null | undefined;
 
 	private readonly frames: FrameInfo[];
 	private readonly loop_count: number | null;
@@ -250,13 +259,18 @@ export class GifReader {
 			frame.palette_size === this.globalPaletteSize;
 		if (usesGlobalPalette) {
 			const transparentIndex = frame.transparent_index;
-			if (
-				this.globalPal32TransparentIndex === transparentIndex &&
-				(order === "rgba" ? this.globalPal32rgba : this.globalPal32bgra)
+			if (order === "rgba") {
+				if (
+					this.globalPal32rgba &&
+					this.globalPal32rgbaTransparentIndex === transparentIndex
+				) {
+					return this.globalPal32rgba;
+				}
+			} else if (
+				this.globalPal32bgra &&
+				this.globalPal32bgraTransparentIndex === transparentIndex
 			) {
-				return (
-					order === "rgba" ? this.globalPal32rgba : this.globalPal32bgra
-				)!;
+				return this.globalPal32bgra;
 			}
 			const palette = buildPal32(
 				this.buf,
@@ -265,11 +279,12 @@ export class GifReader {
 				order,
 				transparentIndex,
 			);
-			this.globalPal32TransparentIndex = transparentIndex;
 			if (order === "rgba") {
 				this.globalPal32rgba = palette;
+				this.globalPal32rgbaTransparentIndex = transparentIndex;
 			} else {
 				this.globalPal32bgra = palette;
+				this.globalPal32bgraTransparentIndex = transparentIndex;
 			}
 			return palette;
 		}
@@ -313,25 +328,10 @@ export class GifReader {
 		this.lzwDecodeToIndices(frame, tempIndices);
 
 		let pixelIndex = 0;
-		for (let pass = 0; pass < 4; pass++) {
-			let yStart = 0;
-			let yStride = 8;
-			if (pass === 1) {
-				yStart = 4;
-			} else if (pass === 2) {
-				yStart = 2;
-				yStride = 4;
-			} else if (pass === 3) {
-				yStart = 1;
-				yStride = 2;
-			}
-
-			for (let yInPass = 0; ; yInPass++) {
-				const row = yStart + yInPass * yStride;
-				if (row >= frame.height) break;
-
+		for (const [start, stride] of INTERLACE_PASSES) {
+			for (let row = start; row < frame.height; row += stride) {
 				let dst = row * frame.width;
-				for (let x = 0; x < frame.width && pixelIndex < frameSize; x++) {
+				for (let x = 0; x < frame.width; x++) {
 					indexData[dst++] = tempIndices[pixelIndex++]!;
 				}
 			}
@@ -393,25 +393,50 @@ export class GifReader {
 	}
 
 	prepareFrames(options: PrepareFramesOptions = {}): PreparedGifFrames {
-		this.clearFrameCaches();
-		try {
-			const normalized = this.normalizePrepareFramesOptions(options);
-			const frameIndices = this.normalizeFrameIndices(normalized.frameIndices);
-
-			if (normalized.backend !== "javascript") {
-				const backendResult = prepareWasmCoreFrames(this.buf, normalized);
-				if (backendResult) {
-					return this.createBackendPreparedFramesResult(backendResult);
-				}
-				if (normalized.backend === "wasm") {
-					throw new Error("The wtfgif WebAssembly decoder is not initialized.");
-				}
+		const normalized = this.normalizePrepareFramesOptions(options);
+		const frameIndices = this.normalizeFrameIndices(normalized.frameIndices);
+		const { maxBytes, composited } = normalized;
+		if (maxBytes !== undefined) {
+			if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+				throw new Error("maxBytes must be a nonnegative integer.");
 			}
+			if (composited && frameIndices.length) {
+				const minimumFrames =
+					normalized.dedupe === "none" ? frameIndices.length : 1;
+				this.enforcePreparedByteBudget(
+					this.width_ * this.height_ * 4 * minimumFrames,
+					maxBytes,
+				);
+			}
+		}
+		const wasm =
+			normalized.backend === "javascript" ? null : getWasmCoreModule();
+		if (!wasm && normalized.backend === "wasm") {
+			throw new Error("The wtfgif WebAssembly decoder is not initialized.");
+		}
+		if (!frameIndices.length) {
+			return this.createPreparedFramesResult(
+				normalized.format,
+				composited,
+				[],
+				0,
+				maxBytes ?? null,
+			);
+		}
 
-			return normalized.composited
-				? this.prepareCompositedFrames(normalized, frameIndices)
-				: this.prepareUncompositedFrames(normalized, frameIndices);
+		this.clearFrameCaches();
+		const core = wasm ? new wasm.WtfGifCore(this.buf) : null;
+		try {
+			return composited
+				? this.prepareCompositedFrames(
+						normalized,
+						frameIndices,
+						core,
+						wasm?.wasm_memory(),
+					)
+				: this.prepareUncompositedFrames(normalized, frameIndices, core);
 		} finally {
+			core?.free();
 			this.clearFrameCaches();
 		}
 	}
@@ -429,7 +454,7 @@ export class GifReader {
 		pixels: Uint8Array,
 		format: PreparedFrameFormat,
 	): void {
-		const prepared = this.preparePlayback({ format });
+		const prepared = this.preparePlayback({ format, frameIndices: [frameNum] });
 		try {
 			prepared.copyFrame(frameNum, pixels);
 		} finally {
@@ -462,12 +487,12 @@ export class GifReader {
 
 		const seen = new Set<number>();
 		const normalized: number[] = [];
-		for (const frameIndex of frameIndices) {
-			if (!Number.isInteger(frameIndex)) {
-				throw new Error("Frame index out of range.");
-			}
-			const index = frameIndex | 0;
-			if (index < 0 || index >= this.frames.length) {
+		for (const index of frameIndices) {
+			if (
+				!Number.isInteger(index) ||
+				index < 0 ||
+				index >= this.frames.length
+			) {
 				throw new Error("Frame index out of range.");
 			}
 			if (!seen.has(index)) {
@@ -478,119 +503,125 @@ export class GifReader {
 		return normalized;
 	}
 
-	private createBackendPreparedFramesResult(
-		prepared: PreparedGifFrames,
-	): PreparedGifFrames {
-		const disposeBackendResult = prepared.dispose;
-		let disposed = false;
-		const result: PreparedGifFrames = {
-			...prepared,
-			dispose: () => {
-				if (disposed) {
-					return;
-				}
-				disposed = true;
-				this.activePreparedFrames.delete(result);
-				disposeBackendResult();
-			},
-		};
-		this.activePreparedFrames.add(result);
-		return result;
-	}
-
 	private prepareCompositedFrames(
 		options: NormalizedPrepareFramesOptions,
 		frameIndices: readonly number[],
+		core: WasmCoreInstance | null,
+		memory: WebAssembly.Memory | undefined,
 	): PreparedGifFrames {
-		const requested = new Set(frameIndices);
-		const maxFrame = frameIndices.length > 0 ? Math.max(...frameIndices) : -1;
-		const canvas = new Uint32Array(this.width_ * this.height_);
+		const requested = new Uint8Array(
+			frameIndices.reduce((last, index) => Math.max(last, index)) + 1,
+		);
+		for (const index of frameIndices) requested[index] = 1;
+		const canvasPixels = this.width_ * this.height_;
 		const frames: PreparedGifFrame[] = [];
 		const dedupe =
 			options.dedupe === "all" ? new Map<number, Uint32Array[]>() : null;
 		let byteLength = 0;
 		let previousPixels: Uint32Array | null = null;
 
-		for (let frameIndex = 0; frameIndex <= maxFrame; frameIndex++) {
-			const frame = this.frames[frameIndex]!;
-			const restore = frame.disposal === 3 ? new Uint32Array(canvas) : null;
-
-			this.blitFrameIndicesToCanvas(frame, canvas, options.format);
-
-			if (requested.has(frameIndex)) {
-				let pixels: Uint32Array | null = null;
-				let bucket: Uint32Array[] | undefined;
-				let hash = 0;
-				if (dedupe) {
-					hash = hashPixels(canvas);
-					bucket = dedupe.get(hash);
-					pixels = findMatchingPixels(canvas, bucket);
-				} else if (
-					options.dedupe === "adjacent" &&
-					previousPixels &&
-					pixelsEqual(previousPixels, canvas)
-				) {
-					pixels = previousPixels;
-				}
-				const changedRect =
-					options.deltas && previousPixels
-						? findChangedRect(previousPixels, canvas, this.width_, this.height_)
-						: null;
-				const changedPixels = changedRect
-					? GifReader.copyRectPixels(canvas, this.width_, changedRect)
-					: undefined;
-				let frameBytes = 0;
-				const deltaBytes = changedPixels?.byteLength ?? 0;
-
-				if (!pixels) {
-					this.enforcePreparedByteBudget(
-						byteLength + canvas.byteLength + deltaBytes,
-						options.maxBytes,
-					);
-					pixels = new Uint32Array(canvas);
-					frameBytes = pixels.byteLength;
-					byteLength += frameBytes + deltaBytes;
-
-					if (dedupe) {
-						if (bucket) {
-							bucket.push(pixels);
-						} else {
-							dedupe.set(hash, [pixels]);
-						}
-					}
-				} else {
-					this.enforcePreparedByteBudget(
-						byteLength + deltaBytes,
-						options.maxBytes,
-					);
-					byteLength += deltaBytes;
-				}
-
-				frames.push({
-					index: frameIndex,
-					x: 0,
-					y: 0,
-					width: this.width_,
-					height: this.height_,
-					delay: frame.delay,
-					disposal: frame.disposal,
-					byteLength: frameBytes + deltaBytes,
-					isFullCanvas: true,
-					...(changedRect
-						? {
-								changedX: changedRect.x,
-								changedY: changedRect.y,
-								changedWidth: changedRect.width,
-								changedHeight: changedRect.height,
-								changedPixels,
-							}
-						: {}),
-					pixels,
-				});
-				previousPixels = pixels;
+		const storeFrame = (
+			index: number,
+			canvas: Uint32Array,
+			rect?: PixelRect | null,
+			delta?: Uint32Array,
+		) => {
+			const frame = this.frames[index]!;
+			let pixels: Uint32Array | null = null;
+			let hash = 0;
+			if (options.deltas && previousPixels && rect === undefined) {
+				rect = findChangedRect(
+					previousPixels,
+					canvas,
+					this.width_,
+					this.height_,
+				);
+			}
+			if (dedupe) {
+				hash = hashPixels(canvas);
+				pixels = findMatchingPixels(canvas, dedupe.get(hash));
+			} else if (
+				options.dedupe === "adjacent" &&
+				previousPixels &&
+				(options.deltas ? rect === null : pixelsEqual(previousPixels, canvas))
+			) {
+				pixels = previousPixels;
 			}
 
-			this.applyFrameDisposal(frame, canvas, restore);
+			const frameBytes =
+				(pixels ? 0 : canvas.byteLength) +
+				(rect ? rect.width * rect.height * 4 : 0);
+			byteLength += frameBytes;
+			this.enforcePreparedByteBudget(byteLength, options.maxBytes);
+
+			// Only unique frames need storage. Neither the reused JS canvas nor
+			// the Wasm scratch buffer is stable after this call.
+			if (!pixels) {
+				pixels = new Uint32Array(canvas);
+				if (dedupe) {
+					const bucket = dedupe.get(hash);
+					if (bucket) bucket.push(pixels);
+					else dedupe.set(hash, [pixels]);
+				}
+			}
+			frames.push({
+				index,
+				x: 0,
+				y: 0,
+				width: this.width_,
+				height: this.height_,
+				delay: frame.delay,
+				disposal: frame.disposal,
+				byteLength: frameBytes,
+				isFullCanvas: true,
+				...(rect
+					? {
+							changedX: rect.x,
+							changedY: rect.y,
+							changedWidth: rect.width,
+							changedHeight: rect.height,
+							changedPixels: delta
+								? new Uint32Array(delta)
+								: GifReader.copyRectPixels(canvas, this.width_, rect),
+						}
+					: {}),
+				pixels,
+			});
+			previousPixels = pixels;
+		};
+
+		// A tight cache budget can still fit repeated frames. In that case
+		// decode once in order and check each distinct frame before copying it.
+		const fullBytes = canvasPixels * 4 * frameIndices.length;
+		const batchFits =
+			options.maxBytes === undefined ||
+			(!options.deltas && fullBytes <= options.maxBytes);
+		if (core && memory && batchFits) {
+			visitWasmCompositedFrames(
+				core,
+				memory,
+				options.format,
+				options.deltas,
+				requested,
+				canvasPixels,
+				storeFrame,
+			);
+		} else {
+			const canvas = new Uint32Array(canvasPixels);
+			for (let index = 0; index < requested.length; index++) {
+				const frame = this.frames[index]!;
+				const restore = frame.disposal === 3 ? canvas.slice() : null;
+				this.blitFrameIndicesToCanvas(
+					frame,
+					canvas,
+					options.format,
+					core?.decode_frame_indices(index),
+				);
+				delete frame.indices;
+				delete frame.codes;
+				if (requested[index]) storeFrame(index, canvas);
+				this.applyFrameDisposal(frame, canvas, restore);
+			}
 		}
 
 		return this.createPreparedFramesResult(
@@ -605,17 +636,27 @@ export class GifReader {
 	private prepareUncompositedFrames(
 		options: NormalizedPrepareFramesOptions,
 		frameIndices: readonly number[],
+		core: WasmCoreInstance | null,
 	): PreparedGifFrames {
 		const frames: PreparedGifFrame[] = [];
 		let byteLength = 0;
+		let globalPalette: Uint32Array | undefined;
 
 		for (const frameIndex of frameIndices) {
 			const frame = this.frames[frameIndex]!;
 			let prepared: PreparedGifFrame;
 
-			if (options.cache === "indices") {
-				const indices = this.getFrameIndices(frame);
+			if (options.cache === "indices" || (core && options.cache === "auto")) {
 				const palette = this.getFramePalette(frame, options.format);
+				const paletteBytes = globalPalette === palette ? 0 : palette.byteLength;
+				if (!frame.has_local_palette) globalPalette = palette;
+				this.enforcePreparedByteBudget(
+					byteLength + frame.width * frame.height + paletteBytes,
+					options.maxBytes,
+				);
+				const indices = core
+					? core.decode_frame_indices(frameIndex)
+					: this.getFrameIndices(frame);
 				prepared = {
 					index: frameIndex,
 					x: frame.x,
@@ -624,13 +665,17 @@ export class GifReader {
 					height: frame.height,
 					delay: frame.delay,
 					disposal: frame.disposal,
-					byteLength: indices.byteLength + palette.byteLength,
+					byteLength: indices.byteLength + paletteBytes,
 					isFullCanvas: false,
 					indices,
 					palette,
 				};
 			} else {
-				const colors = this.getFrameColors(frame, options.format);
+				const colors = this.getFrameColors(
+					frame,
+					options.format,
+					core?.decode_frame_indices(frameIndex),
+				);
 				const spans = frame.opaqueSpans;
 				const positions = spans ? undefined : frame.opaquePositions;
 				prepared = {
@@ -732,6 +777,7 @@ export class GifReader {
 			const previousFrame = byIndex[currentIndex];
 			if (
 				currentIndex === index - 1 &&
+				frame.pixels !== undefined &&
 				previousFrame?.pixels === frame.pixels
 			) {
 				currentIndex = index;
@@ -773,8 +819,10 @@ export class GifReader {
 			},
 			drawFrame,
 			next: () => {
-				const nextIndex = currentIndex + 1;
-				return byIndex[nextIndex] ? drawFrame(nextIndex) : target32;
+				for (let index = currentIndex + 1; index < byIndex.length; index++) {
+					if (byIndex[index]) return drawFrame(index);
+				}
+				return target32;
 			},
 			reset: () => {
 				currentIndex = -1;
@@ -998,7 +1046,8 @@ export class GifReader {
 		}
 		this.globalPal32rgba = undefined;
 		this.globalPal32bgra = undefined;
-		this.globalPal32TransparentIndex = undefined;
+		this.globalPal32rgbaTransparentIndex = undefined;
+		this.globalPal32bgraTransparentIndex = undefined;
 	}
 
 	/* Fused LZW decode → Uint32 blit with precomputed pal32, transparency, interlace. */
@@ -1349,57 +1398,23 @@ export class GifReader {
 		const rgba = order === "rgba";
 		const palette = paletteOffset | 0;
 
-		// Interlaced frames keep the decoder's stream order.  Mirror omggif's
-		// byte cursor exactly here (including its historical pass offsets) so
-		// drop-in callers get identical output for this uncommon frame shape.
-		const outputBytes = new Uint8Array(
-			out32.buffer,
-			out32.byteOffset,
-			out32.byteLength,
-		);
-		let xleft = frameWidth;
-		const opbeg = (((frame.y | 0) * width + (frame.x | 0)) * 4) | 0;
-		const opend =
-			((((frame.y | 0) + frameHeight) * width + (frame.x | 0)) * 4) | 0;
-		let destination = opbeg;
-		let scanStride = ((width - frameWidth) * 4) | 0;
-		scanStride += width * 4 * 7;
-		let interlaceSkip = 8;
-		for (let i = 0; i < framePixels; i++) {
-			if (xleft === 0) {
-				destination += scanStride;
-				xleft = frameWidth;
-				if (destination >= opend) {
-					scanStride =
-						(width - frameWidth) * 4 + width * 4 * (interlaceSkip - 1);
-					// This intentionally follows omggif's byte-offset formula, which
-					// does not multiply the pass jump by four.
-					destination =
-						opbeg + (frameWidth + (width - frameWidth)) * (interlaceSkip << 1);
-					interlaceSkip >>= 1;
+		// A short frame can have consecutive empty passes.
+		let source = 0;
+		for (const [start, stride] of INTERLACE_PASSES) {
+			for (let row = start; row < frameHeight; row += stride) {
+				const dst = (frame.y + row) * width + frame.x;
+				for (let x = 0; x < frameWidth; x++) {
+					const index = indices[source++]!;
+					if (index === transparent) continue;
+					const color = palette + index * 3;
+					const r = data[color]!;
+					const g = data[color + 1]!;
+					const b = data[color + 2]!;
+					out32[dst + x] = rgba
+						? r | (g << 8) | (b << 16) | 0xff000000
+						: b | (g << 8) | (r << 16) | 0xff000000;
 				}
 			}
-			const index = indices[i]! | 0;
-			if (index !== transparent) {
-				const color = (palette + index * 3) | 0;
-				const r = data[color]! | 0;
-				const g = data[color + 1]! | 0;
-				const b = data[color + 2]! | 0;
-				if (rgba) {
-					outputBytes[destination++] = r;
-					outputBytes[destination++] = g;
-					outputBytes[destination++] = b;
-					outputBytes[destination++] = 255;
-				} else {
-					outputBytes[destination++] = b;
-					outputBytes[destination++] = g;
-					outputBytes[destination++] = r;
-					outputBytes[destination++] = 255;
-				}
-			} else {
-				destination += 4;
-			}
-			xleft--;
 		}
 	}
 
@@ -1680,13 +1695,13 @@ export class GifReader {
 	private getFrameColors(
 		frame: FrameInfo,
 		order: "rgba" | "bgra",
+		indices = this.getFrameIndices(frame),
 	): Uint32Array {
 		const existing = order === "rgba" ? frame.rgbaColors : frame.bgraColors;
 		if (existing) {
 			return existing;
 		}
 
-		const indices = this.getFrameIndices(frame);
 		const pal32 = this.getFramePalette(frame, order);
 		const fw = frame.width | 0;
 		const fh = frame.height | 0;
@@ -1798,8 +1813,8 @@ export class GifReader {
 		frame: FrameInfo,
 		out32: Uint32Array,
 		order: "rgba" | "bgra",
+		indices = this.getFrameIndices(frame),
 	): void {
-		const indices = this.getFrameIndices(frame);
 		const pal32 = this.getFramePalette(frame, order);
 		const fw = frame.width | 0;
 		const fh = frame.height | 0;
@@ -2171,26 +2186,10 @@ export class GifReader {
 				prevCode = code;
 			}
 
-			// NEW: Pass-loops with inline pixel positioning - no callback overhead
 			pixelIndex = 0;
-			for (let pass = 0, yStart = 0, yStride = 8; pass < 4; pass++) {
-				// Set pass parameters: pass 0: start=0, stride=8; pass 1: start=4, stride=8; pass 2: start=2, stride=4; pass 3: start=1, stride=2
-				if (pass === 1) {
-					yStart = 4;
-					yStride = 8;
-				} else if (pass === 2) {
-					yStart = 2;
-					yStride = 4;
-				} else if (pass === 3) {
-					yStart = 1;
-					yStride = 2;
-				}
-
-				for (let yInPass = 0; ; yInPass++) {
-					const row = fy + yStart + yInPass * yStride;
-					if (row >= fy + fh) break;
-
-					let dst32 = (row * canvasWidth + fx) >>> 0;
+			for (const [start, stride] of INTERLACE_PASSES) {
+				for (let row = start; row < fh; row += stride) {
+					let dst32 = ((fy + row) * canvasWidth + fx) >>> 0;
 
 					// Emit exactly fw pixels on this row
 					for (let x = 0; x < fw && pixelIndex < framePixels.length; x++) {

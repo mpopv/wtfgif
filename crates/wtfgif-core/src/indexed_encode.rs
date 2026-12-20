@@ -267,7 +267,8 @@ pub(crate) fn encode_indexed_literal_gif_parallel_native(
     Ok(output)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Encode opaque palette indices. RGBA deltas use the compact frame planner
+/// so a transparent pixel can clear the previous frame.
 pub(crate) fn encode_indexed_literal_delta_gif_inner(
     index_stream: &[u8],
     width: u16,
@@ -276,7 +277,6 @@ pub(crate) fn encode_indexed_literal_delta_gif_inner(
     palette_rgb: &[u32],
     delays: DelaySource<'_>,
     loop_count: i32,
-    transparent_index: Option<u8>,
 ) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 {
         return Err("Width/Height invalid".to_string());
@@ -327,7 +327,7 @@ pub(crate) fn encode_indexed_literal_delta_gif_inner(
                     rect.width as u16,
                     rect.height as u16,
                     delay,
-                    transparent_index,
+                    None,
                     0,
                 );
                 let rect_length = rect.width * rect.height;
@@ -346,16 +346,7 @@ pub(crate) fn encode_indexed_literal_delta_gif_inner(
                     color_count,
                 )?;
             } else {
-                write_indexed_gif_frame_header(
-                    &mut output,
-                    0,
-                    0,
-                    1,
-                    1,
-                    delay,
-                    transparent_index,
-                    0,
-                );
+                write_indexed_gif_frame_header(&mut output, 0, 0, 1, 1, delay, None, 0);
                 // A no-op frame has one pixel of payload. The literal stream
                 // is the same minimal CLEAR/pixel/EOI code sequence without
                 // paying for a dictionary reset and table lookup.
@@ -367,16 +358,7 @@ pub(crate) fn encode_indexed_literal_delta_gif_inner(
                 )?;
             }
         } else {
-            write_indexed_gif_frame_header(
-                &mut output,
-                0,
-                0,
-                width,
-                height,
-                delay,
-                transparent_index,
-                0,
-            );
+            write_indexed_gif_frame_header(&mut output, 0, 0, width, height, delay, None, 0);
             encode_indexed_literal_lzw_direct_to(&mut output, frame, min_code_size, color_count)?;
         }
         previous_frame = Some(frame);
