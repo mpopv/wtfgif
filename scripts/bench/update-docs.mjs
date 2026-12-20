@@ -300,8 +300,8 @@ function readmeBrowser(receipt) {
 	return `![Encode time in Chrome for wtfgif's two modes and five other GIF encoders](docs/encoder-race.svg)
 
 Encoding the same ${receipt.fixture.frames}-frame ${receipt.fixture.width}×${receipt.fixture.height} MakeEmoji animation through each library's
-public API in ${receipt.environment.browser.replace(/^Google /, "")}, wtfgif took **${wtfgif.medianMs.toFixed(2)} ms** (${formatKilobytes(wtfgif.bytes)}) in its fastest mode and
-**${wtfgifSmallest.medianMs.toFixed(2)} ms** (${formatKilobytes(wtfgifSmallest.bytes)}) in its smallest mode. The other five took
+public API in ${receipt.environment.browser.replace(/^Google /, "")}, wtfgif took **${wtfgif.medianMs.toFixed(3)} ms** (${formatKilobytes(wtfgif.bytes)}) in its fastest mode and
+**${wtfgifSmallest.medianMs.toFixed(3)} ms** (${formatKilobytes(wtfgifSmallest.bytes)}) in its smallest mode. The other five took
 ${Math.min(...competitors.map((row) => row.medianMs)).toFixed(0)}–${Math.max(...competitors.map((row) => row.medianMs)).toFixed(0)} ms (**${Math.min(...competitors.map((row) => row.slowerThanWtfgif)).toFixed(0)}×–${Math.max(...competitors.map((row) => row.slowerThanWtfgif)).toFixed(0)}× slower than the fastest mode**)
 and wrote ${formatKilobytes(smallest)}–${formatKilobytes(largest)}. Each median uses ${receipt.environment.iterations} fresh browser processes
 per encoder. See [\`benchmarks/encoder-race.json\`](benchmarks/encoder-race.json).`;

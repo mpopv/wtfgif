@@ -5,7 +5,7 @@ import { root } from "../lib/paths.mjs";
 import { coordinate, escapeXml, niceMaximum } from "./lib/svg.mjs";
 
 function formatMilliseconds(value) {
-	if (value < 10) return `${value.toFixed(2)} ms`;
+	if (value < 10) return `${value.toFixed(3)} ms`;
 	return `${value.toFixed(1)} ms`;
 }
 
@@ -15,10 +15,7 @@ function formatBytes(value) {
 
 function formatComparison(row) {
 	if (row.id === "wtfgif") return "baseline";
-	if (row.id === "wtfgifSmallest") {
-		return `${row.slowerThanWtfgif.toFixed(2)}× fastest's time`;
-	}
-	return `${row.slowerThanWtfgif.toFixed(2)}× slower`;
+	return `${row.slowerThanWtfgif.toFixed(2)}× baseline`;
 }
 
 function formatAlphaAccuracy(value) {

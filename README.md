@@ -21,9 +21,9 @@ also read GIFs, edit playback, or supply your own palette.
 - **Use TypeScript.** The package includes type declarations.
 
 <!-- benchmark:readme-pareto-chart:start -->
-![Encode time against file size for 16 GIF encoder configurations](docs/encoder-pareto.svg)
+![Encode time against file size for 18 GIF encoder configurations](docs/encoder-pareto.svg)
 
-*Encode time against file size for 16 encoder configurations on the same animation. [How it was measured](#speed-against-file-size).*
+*Encode time against file size for 18 encoder configurations on the same animation. [How it was measured](#speed-against-file-size).*
 <!-- benchmark:readme-pareto-chart:end -->
 
 ## Install
@@ -145,18 +145,18 @@ The total includes the package import, initialization, and first encode in the s
 
 | Encoder | Median encode | 95th percentile | Median total | Bytes | RGB PSNR |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| wtfgif smallest (default) | 1.283 ms | 1.525 ms | 24.02 ms | 41,422 | 34.12 dB |
-| wtfgif fastest | 0.705 ms | 1.208 ms | 23.49 ms | 74,914 | 34.12 dB |
-| image-q + omggif | 208.824 ms | 271.040 ms | 213.47 ms | 38,339 | 31.47 dB |
-| sharp | 23.925 ms | 36.168 ms | 50.76 ms | 76,024 | 40.80 dB |
+| wtfgif smallest (default) | 1.275 ms | 1.798 ms | 24.25 ms | 41,151 | 34.12 dB |
+| wtfgif fastest | 0.668 ms | 0.733 ms | 23.69 ms | 74,914 | 34.12 dB |
+| image-q + omggif | 211.034 ms | 224.767 ms | 214.24 ms | 38,339 | 31.47 dB |
+| sharp | 23.523 ms | 24.156 ms | 48.11 ms | 76,024 | 40.80 dB |
 
 All four results preserve binary transparency, frame delays, and the loop count.
 Higher PSNR indicates less RGB error.
 
-Across 10 animations, image-q + omggif took 305.8× as long to encode
-as wtfgif in fastest mode. [sharp](https://sharp.pixelplumbing.com/) took 34.1× as long.
+Across 10 animations, image-q + omggif took 334.4× as long to encode
+as wtfgif in fastest mode. [sharp](https://sharp.pixelplumbing.com/) took 36.3× as long.
 The files from fastest mode were 1.38× the size of the image-q files and 1.18× the size
-of the sharp files. The default mode used 1.94× the time and 0.62× the bytes
+of the sharp files. The default mode used 1.97× the time and 0.62× the bytes
 of fastest mode. These ratios are geometric means. Sharp measured higher RGB
 PSNR than wtfgif on 6 of the 10 animations.
 
@@ -164,17 +164,17 @@ PSNR than wtfgif on 6 of the 10 animations.
 
 The tests ran on an Apple M3 Pro with Node.js 22.23.4.
 Each encoder used 40 fresh processes per animation.
-See [the samples](benchmarks/corpus.json) for wtfgif 3.4.0 at `641e25d`.
+See [the samples](benchmarks/corpus.json) for the wtfgif source at `f10e1f8`.
 <!-- benchmark:readme-corpus:end -->
 
 ### Speed against file size
 
 <!-- benchmark:readme-pareto:start -->
-The chart compares 16 encoder configurations in Node.js on the same MakeEmoji animation.
+The chart compares 18 encoder configurations in Node.js on the same MakeEmoji animation.
 Transparency matched fewer than 100% of pixels for gifencoder (99.77%), gif-encoder-2 (99.77%), and ffmpeg.wasm (85.88%).
-The frontier includes wtfgif fastest, wtfgif smallest, gifenc, and image-q + omggif.
-No other measured configuration was both faster and smaller. Labels give RGB
-PSNR, since size alone does not show palette quality. Each median uses 40 fresh processes per
+The dashed line shows the time and size frontier for wtfgif fastest, wtfgif smallest, gifenc, and image-q + omggif.
+Diamonds mark the frontier when RGB PSNR is a third criterion. These files have correct transparency, frame delays and loop count.
+Each median in the [results table](BENCHMARKS.md#speed-against-file-size) uses 40 fresh processes per
 encoder. See [`benchmarks/pareto.json`](benchmarks/pareto.json). gif.js
 needs browser workers, so it appears only in the Chrome comparison below.
 <!-- benchmark:readme-pareto:end -->
@@ -185,9 +185,9 @@ needs browser workers, so it appears only in the Chrome comparison below.
 ![Encode time in Chrome for wtfgif's two modes and five other GIF encoders](docs/encoder-race.svg)
 
 Encoding the same 8-frame 128×128 MakeEmoji animation through each library's
-public API in Chrome 159.0.8154.108, wtfgif took **0.70 ms** (73 KiB) in its fastest mode and
-**1.25 ms** (40 KiB) in its smallest mode. The other five took
-86–159 ms (**122×–225× slower than the fastest mode**)
+public API in Chrome 159.0.8154.108, wtfgif took **0.705 ms** (73 KiB) in its fastest mode and
+**1.245 ms** (40 KiB) in its smallest mode. The other five took
+87–143 ms (**124×–202× slower than the fastest mode**)
 and wrote 37 KiB–79 KiB. Each median uses 15 fresh browser processes
 per encoder. See [`benchmarks/encoder-race.json`](benchmarks/encoder-race.json).
 <!-- benchmark:readme-browser:end -->
@@ -208,7 +208,7 @@ per encoder. See [`benchmarks/encoder-race.json`](benchmarks/encoder-race.json).
 <!-- benchmark:readme-startup:start -->
 - **Startup time.** Call `initializeWasmGlobally()` once at startup. It loads
   WebAssembly and encodes test images. The median time to load and initialize
-  wtfgif was **23.1 ms** across 400 fresh Node.js processes in the default mode.
+  wtfgif was **22.8 ms** across 400 fresh Node.js processes in the default mode.
   The total time in the table includes this work.
 <!-- benchmark:readme-startup:end -->
 - **Memory stays allocated.** WebAssembly memory can grow but never shrink, and

@@ -184,7 +184,7 @@ export function renderParetoChart(receipt) {
 		y: y(row.bytes / 1024),
 		family: family(row.implementation),
 		name: labels.get(row.implementation) ?? row.implementation,
-		detail: `${row.medianMs.toFixed(row.medianMs < 10 ? 2 : 1)} ms · ${(row.bytes / 1024).toFixed(1)} KiB`,
+		detail: `${row.medianMs.toFixed(row.medianMs < 10 ? 3 : 1)} ms · ${(row.bytes / 1024).toFixed(1)} KiB`,
 	}));
 	const frontier = points.filter((point) => point.row.paretoOptimal);
 	const steps = [];

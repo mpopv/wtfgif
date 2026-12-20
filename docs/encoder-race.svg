@@ -5,48 +5,48 @@
 <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" fill="#172026">
 <text x="40" y="48" font-size="25" font-weight="700">Public-API browser encode time</text>
 <text x="40" y="76" font-size="14" fill="#51606a">Cold-cache first real encode after initialization · 64 MiB eviction · 8 × 128×128 RGBA frames · 15 fresh Chrome processes</text>
-<text x="40" y="100" font-size="13" fill="#51606a">wtfgif 0.705 ms · alternatives 121.87×–224.96× slower · lower is better</text>
+<text x="40" y="100" font-size="13" fill="#51606a">wtfgif 0.705 ms · alternatives 123.80×–202.28× slower · lower is better</text>
 <line x1="250" y1="120" x2="250" y2="570" stroke="#e3e8eb" stroke-width="1"/>
 <text x="250" y="118" text-anchor="middle" font-size="12" fill="#687780">0 ms</text>
 <line x1="366" y1="120" x2="366" y2="570" stroke="#e3e8eb" stroke-width="1"/>
-<text x="366" y="118" text-anchor="middle" font-size="12" fill="#687780">40 ms</text>
+<text x="366" y="118" text-anchor="middle" font-size="12" fill="#687780">30 ms</text>
 <line x1="482" y1="120" x2="482" y2="570" stroke="#e3e8eb" stroke-width="1"/>
-<text x="482" y="118" text-anchor="middle" font-size="12" fill="#687780">80 ms</text>
+<text x="482" y="118" text-anchor="middle" font-size="12" fill="#687780">60 ms</text>
 <line x1="598" y1="120" x2="598" y2="570" stroke="#e3e8eb" stroke-width="1"/>
-<text x="598" y="118" text-anchor="middle" font-size="12" fill="#687780">120 ms</text>
+<text x="598" y="118" text-anchor="middle" font-size="12" fill="#687780">90 ms</text>
 <line x1="714" y1="120" x2="714" y2="570" stroke="#e3e8eb" stroke-width="1"/>
-<text x="714" y="118" text-anchor="middle" font-size="12" fill="#687780">160 ms</text>
+<text x="714" y="118" text-anchor="middle" font-size="12" fill="#687780">120 ms</text>
 <line x1="830" y1="120" x2="830" y2="570" stroke="#e3e8eb" stroke-width="1"/>
-<text x="830" y="118" text-anchor="middle" font-size="12" fill="#687780">200 ms</text>
-<line x1="454.45" y1="128" x2="454.45" y2="570" stroke="#b34b3f" stroke-width="2" stroke-dasharray="5 4"/>
-<text x="461.45" y="140" font-size="12" font-weight="700" fill="#9b3d33">100× wtfgif (70.5 ms)</text>
+<text x="830" y="118" text-anchor="middle" font-size="12" fill="#687780">150 ms</text>
+<line x1="522.6" y1="128" x2="522.6" y2="570" stroke="#b34b3f" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="529.6" y="140" font-size="12" font-weight="700" fill="#9b3d33">100× wtfgif (70.5 ms)</text>
 <text x="220" y="169" text-anchor="end" font-size="15" font-weight="700">wtfgif fastest</text>
-<rect x="250" y="148" width="2.04" height="28" rx="3" fill="#0d8f6f"/>
-<text x="261.04" y="168" text-anchor="start" font-size="14" font-weight="700" fill="#172026">0.70 ms · 73.2 KiB · baseline</text>
+<rect x="250" y="148" width="2.73" height="28" rx="3" fill="#0d8f6f"/>
+<text x="261.73" y="168" text-anchor="start" font-size="14" font-weight="700" fill="#172026">0.705 ms · 73.2 KiB · baseline</text>
 <text x="250" y="193" font-size="12" fill="#687780">34.12 dB PSNR · 100% alpha match</text>
 <text x="220" y="231" text-anchor="end" font-size="15" font-weight="700">wtfgif smallest</text>
-<rect x="250" y="210" width="3.61" height="28" rx="3" fill="#5fb89f"/>
-<text x="262.61" y="230" text-anchor="start" font-size="14" font-weight="700" fill="#172026">1.25 ms · 40.5 KiB · 1.77× fastest's time</text>
+<rect x="250" y="210" width="4.81" height="28" rx="3" fill="#5fb89f"/>
+<text x="263.81" y="230" text-anchor="start" font-size="14" font-weight="700" fill="#172026">1.245 ms · 40.2 KiB · 1.77× baseline</text>
 <text x="250" y="255" font-size="12" fill="#687780">34.12 dB PSNR · 100% alpha match</text>
 <text x="220" y="293" text-anchor="end" font-size="15" font-weight="500">gif.js</text>
-<rect x="250" y="272" width="249.15" height="28" rx="3" fill="#aab5bb"/>
-<text x="508.15" y="292" text-anchor="start" font-size="14" font-weight="700" fill="#172026">85.9 ms · 79.0 KiB · 121.87× slower</text>
+<rect x="250" y="272" width="337.48" height="28" rx="3" fill="#aab5bb"/>
+<text x="596.48" y="292" text-anchor="start" font-size="14" font-weight="700" fill="#172026">87.3 ms · 79.0 KiB · 123.80× baseline</text>
 <text x="250" y="317" font-size="12" fill="#687780">33.08 dB PSNR · 99.78% alpha match</text>
 <text x="220" y="355" text-anchor="end" font-size="15" font-weight="500">gif.js.optimized</text>
-<rect x="250" y="334" width="287.35" height="28" rx="3" fill="#aab5bb"/>
-<text x="546.35" y="354" text-anchor="start" font-size="14" font-weight="700" fill="#172026">99.1 ms · 78.4 KiB · 140.55× slower</text>
+<rect x="250" y="334" width="386.74" height="28" rx="3" fill="#aab5bb"/>
+<text x="645.74" y="354" text-anchor="start" font-size="14" font-weight="700" fill="#172026">100.0 ms · 78.4 KiB · 141.87× baseline</text>
 <text x="250" y="379" font-size="12" fill="#687780">32.20 dB PSNR · 99.76% alpha match</text>
 <text x="220" y="417" text-anchor="end" font-size="15" font-weight="500">modern-gif</text>
-<rect x="250" y="396" width="352.28" height="28" rx="3" fill="#aab5bb"/>
-<text x="611.28" y="416" text-anchor="start" font-size="14" font-weight="700" fill="#172026">121.5 ms · 42.1 KiB · 172.30× slower</text>
+<rect x="250" y="396" width="469.28" height="28" rx="3" fill="#aab5bb"/>
+<text x="728.28" y="416" text-anchor="start" font-size="14" font-weight="700" fill="#172026">121.4 ms · 42.1 KiB · 172.15× baseline</text>
 <text x="250" y="441" font-size="12" fill="#687780">32.65 dB PSNR · 100% alpha match</text>
 <text x="220" y="479" text-anchor="end" font-size="15" font-weight="500">gifenc</text>
-<rect x="250" y="458" width="388.19" height="28" rx="3" fill="#aab5bb"/>
-<text x="647.19" y="478" text-anchor="start" font-size="14" font-weight="700" fill="#172026">133.9 ms · 38.2 KiB · 189.87× slower</text>
+<rect x="250" y="458" width="516.22" height="28" rx="3" fill="#aab5bb"/>
+<text x="775.22" y="478" text-anchor="start" font-size="14" font-weight="700" fill="#172026">133.5 ms · 38.2 KiB · 189.37× baseline</text>
 <text x="250" y="503" font-size="12" fill="#687780">34.54 dB PSNR · 100% alpha match</text>
 <text x="220" y="541" text-anchor="end" font-size="15" font-weight="500">image-q + omggif</text>
-<rect x="250" y="520" width="459.94" height="28" rx="3" fill="#aab5bb"/>
-<text x="718.94" y="540" text-anchor="start" font-size="14" font-weight="700" fill="#172026">158.6 ms · 37.4 KiB · 224.96× slower</text>
+<rect x="250" y="520" width="551.41" height="28" rx="3" fill="#aab5bb"/>
+<text x="810.41" y="540" text-anchor="start" font-size="14" font-weight="700" fill="#172026">142.6 ms · 37.4 KiB · 202.28× baseline</text>
 <text x="250" y="565" font-size="12" fill="#687780">31.47 dB PSNR · 100% alpha match</text>
 <text x="40" y="636" font-size="12" fill="#687780">Time to complete GIF · dashed line = 100× wtfgif · labels include size and decoded quality · gif.js worker creation is timed</text>
 <text x="40" y="660" font-size="12" fill="#687780">Google Chrome 159.0.8154.108 · Apple M3 Pro · every output decoded and checked</text>
