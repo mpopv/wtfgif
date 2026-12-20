@@ -15,8 +15,8 @@ All notable changes to wtfgif are documented here.
   runs together. Write four palette indices at a time in the SIMD encoder.
 - Use one multiplication to combine the top four bits of each RGB channel
   into a histogram index. This keeps the same palette colors.
-- Crop transparent margins. Restore the previous canvas after a temporary
-  overlay when the animation returns to the same image.
+- Crop transparent margins in both compression modes. Restore the previous
+  canvas after a temporary overlay when the animation returns to the same image.
 - Skip comparisons after the previous image clears all visible pixels.
   Skip the row scan when changes at opposite corners require a full image.
 - Select `mapping: "nearest"` for the nearest RGB color in a global palette.

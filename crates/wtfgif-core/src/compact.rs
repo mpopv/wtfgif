@@ -17,8 +17,8 @@
 //!   since the previous frame, and unchanged pixels inside that rectangle use
 //!   the transparent index, which turns static areas into long runs. Frames
 //!   that turn an opaque pixel transparent cannot be expressed this way, so
-//!   the previous frame clears those pixels before the next draw. In smallest
-//!   mode, transparent margins can be omitted. For an A/B/A sequence, B can
+//!   the previous frame clears those pixels before the next draw. Both modes
+//!   can omit transparent margins. For an A/B/A sequence, B can
 //!   restore the previous canvas so the return to A needs only one pixel.
 //! * Full-dictionary LZW (smallest mode only). Each image is also coded with
 //!   greedy LZW, and the shorter of the two streams is kept, so the smallest
@@ -279,7 +279,7 @@ pub(crate) fn encode_indexed_gif_compact(
             transparent_index,
             options.independent_frames,
         );
-        if options.smallest && !options.independent_frames {
+        if !options.independent_frames {
             optimize_layout(
                 plans,
                 index_stream,
@@ -372,7 +372,7 @@ pub(crate) fn encode_indexed_gif_compact(
                         run_image = Some((filled.as_slice(), size));
                     }
                 }
-                // Keep the fastest mode's full frame if it costs less. Cropping
+                // Keep the full frame if it costs less. Cropping
                 // preserves pixel order, so the full frame has at least as many
                 // runs as the crop and the same lower bound applies.
                 if plan.cropped_full && best_length > run_floor {
@@ -1737,7 +1737,7 @@ mod tests {
                 .unwrap()
             };
             let encoded = encode(false);
-            assert_eq!(composite(&encoded), expected, "independent={independent}");
+            check_loop(&encoded, &expected);
             let smallest = encode(true);
             check_loop(&smallest, &expected);
             assert!(
@@ -1787,40 +1787,42 @@ mod tests {
         let indices = [&base[..], &overlay, &base, &overlay, &base, &opaque].concat();
         let palette = [0xff0000, 0x00ff00, 0x0000ff, 0];
         let delays = [0, 11, 4, 9, 17, 5];
-        let encoded = encode_indexed_gif_compact(
-            Vec::new(),
-            &indices,
-            width as u16,
-            height as u16,
-            delays.len(),
-            &palette,
-            DelaySource::PerFrame(&delays),
-            3,
-            Some(3),
-            CompactOptions {
-                independent_frames: false,
-                smallest: true,
-                nearest: false,
-            },
-        )
-        .unwrap();
-        let metadata = parse_metadata(&encoded).unwrap();
-        assert_eq!(metadata.loop_count, Some(3));
-        let frames = &metadata.frames;
-        assert_eq!(
-            frames.iter().map(|frame| frame.delay).collect::<Vec<_>>(),
-            delays
-        );
-        assert_eq!(
-            (frames[0].x, frames[0].y, frames[0].width, frames[0].height),
-            (5, 3, 22, 10)
-        );
-        for index in [1, 3] {
-            assert_eq!(frames[index].disposal, 3);
-            assert_eq!((frames[index + 1].width, frames[index + 1].height), (1, 1));
+        for smallest in [false, true] {
+            let encoded = encode_indexed_gif_compact(
+                Vec::new(),
+                &indices,
+                width as u16,
+                height as u16,
+                delays.len(),
+                &palette,
+                DelaySource::PerFrame(&delays),
+                3,
+                Some(3),
+                CompactOptions {
+                    independent_frames: false,
+                    smallest,
+                    nearest: false,
+                },
+            )
+            .unwrap();
+            let metadata = parse_metadata(&encoded).unwrap();
+            assert_eq!(metadata.loop_count, Some(3));
+            let frames = &metadata.frames;
+            assert_eq!(
+                frames.iter().map(|frame| frame.delay).collect::<Vec<_>>(),
+                delays
+            );
+            assert_eq!(
+                (frames[0].x, frames[0].y, frames[0].width, frames[0].height),
+                (5, 3, 22, 10)
+            );
+            for index in [1, 3] {
+                assert_eq!(frames[index].disposal, 3);
+                assert_eq!((frames[index + 1].width, frames[index + 1].height), (1, 1));
+            }
+            assert_eq!(frames[5].disposal, 2);
+            check_loop(&encoded, &expected_frames(&indices, &palette, Some(3)));
         }
-        assert_eq!(frames[5].disposal, 2);
-        check_loop(&encoded, &expected_frames(&indices, &palette, Some(3)));
     }
 
     #[cfg(not(feature = "encode-only"))]

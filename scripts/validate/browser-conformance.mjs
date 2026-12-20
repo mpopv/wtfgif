@@ -44,6 +44,10 @@ for (const value of [...loadBenchmarkCorpus(), ...compressionProbes()]) {
 	const input = { ...value, delay: 60_000 };
 	addGif(value, encodeWtfgif(input, ALPHA_THRESHOLD));
 	addGif(
+		{ ...value, id: value.id + "-fastest" },
+		encodeWtfgif(input, ALPHA_THRESHOLD, { mode: "fastest" }),
+	);
+	addGif(
 		{ ...value, id: value.id + "-local" },
 		full.encodeRgbaGifFrames({
 			width: input.width,

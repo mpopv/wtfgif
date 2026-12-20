@@ -112,25 +112,31 @@ for (const [variant, module] of [
 			const fast = encode(value, { ...options, mode: "fastest" });
 			if (bytes.length > fast.length)
 				throw new Error(`${label} exceeded fastest mode size`);
-			validateAndMeasure(bytes, value, ALPHA_THRESHOLD);
 			const decoded = decodeCompositedGif(bytes);
 			assertBytesEqual(
 				decoded.pixels,
 				decodeCompositedGif(fast).pixels,
 				`${label} compression modes`,
 			);
-			await validateSharp(bytes, value, decoded.pixels);
-			if (variant === "scalar") encodedByVariant.set(label, bytes);
-			else
-				assertBytesEqual(
-					bytes,
-					encodedByVariant.get(label),
-					`${label} SIMD versus scalar output`,
-				);
+			for (const [mode, gif] of [
+				["smallest", bytes],
+				["fastest", fast],
+			]) {
+				const key = `${label}/${mode}`;
+				validateAndMeasure(gif, value, ALPHA_THRESHOLD);
+				await validateSharp(gif, value, decoded.pixels);
+				if (variant === "scalar") encodedByVariant.set(key, gif);
+				else
+					assertBytesEqual(
+						gif,
+						encodedByVariant.get(key),
+						`${key} SIMD versus scalar output`,
+					);
+			}
 		}
 	}
 }
 
 console.log(
-	`Independent decoder conformance passed: ${corpus.length} fixtures x ${settings.length} settings x scalar/SIMD through omggif and Sharp/libvips (${sha256(Buffer.concat([...encodedByVariant.values()].map((bytes) => Buffer.from(bytes)))).slice(0, 16)})`,
+	`Independent decoder conformance passed: ${corpus.length} fixtures x ${settings.length} settings x 2 modes x scalar/SIMD through omggif and Sharp/libvips (${sha256(Buffer.concat([...encodedByVariant.values()].map((bytes) => Buffer.from(bytes)))).slice(0, 16)})`,
 );
