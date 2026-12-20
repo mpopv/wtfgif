@@ -35,14 +35,6 @@ function corpusSummary(receipt) {
 	return {
 		smallestSize: stats(smallestRows.map((row) => row.sizeRatioVsFastest)),
 		smallestTime: stats(smallestRows.map((row) => row.timeRatioVsFastest)),
-		smallestJavascriptSpeed: stats(
-			smallestRows.map((row) => row.speedupVsImageQOmggif),
-		),
-		smallestNativeSpeed: stats(smallestRows.map((row) => row.speedupVsSharp)),
-		smallestJavascriptSize: stats(
-			smallestRows.map((row) => row.sizeRatioVsImageQOmggif),
-		),
-		smallestNativeSize: stats(smallestRows.map((row) => row.sizeRatioVsSharp)),
 		makeEmoji: rows.find((row) => row.fixtureId === "makeemoji-real"),
 		javascriptSpeed: stats(rows.map((row) => row.speedupVsImageQOmggif)),
 		javascriptSize: stats(rows.map((row) => row.sizeRatioVsImageQOmggif)),
@@ -64,45 +56,48 @@ function times(value, digits = 0) {
 
 function readmeCorpus(receipt) {
 	const values = corpusSummary(receipt);
-	const {
-		makeEmoji,
-		javascriptSpeed,
-		javascriptSize,
-		nativeSpeed,
-		nativeSize,
-	} = values;
-	return `On ${values.rows.length} arbitrary-RGBA workloads, wtfgif's first encode in its fastest mode is **${times(javascriptSpeed.minimum)}–${times(javascriptSpeed.maximum)} faster**
-than image-q + omggif (**${times(javascriptSpeed.mean)} geometric mean**) and **${times(nativeSpeed.minimum)}–${times(nativeSpeed.maximum)} faster** than
-[sharp](https://sharp.pixelplumbing.com/), the native libvips encoder, at its fastest setting (**${times(nativeSpeed.mean)} geometric mean**).
-The real ${makeEmoji.fixture.width}×${makeEmoji.fixture.height}×${makeEmoji.fixture.frameCount} MakeEmoji animation takes **${makeEmoji.medianMs.toFixed(2)} ms**, against
-${makeEmoji.javascript.medianMs.toFixed(0)} ms for image-q + omggif and ${makeEmoji.native.medianMs.toFixed(0)} ms for sharp. wtfgif's files are ${javascriptSize.minimum.toFixed(2)}×–${javascriptSize.maximum.toFixed(2)}× the size of
-image-q + omggif's (${javascriptSize.mean.toFixed(2)}× geometric mean) and ${nativeSize.minimum.toFixed(2)}×–${nativeSize.maximum.toFixed(2)}× the size of sharp's
-(${nativeSize.mean.toFixed(2)}×). sharp, which can choose a palette for each frame, measures higher
-RGB quality on ${values.nativeHigherPsnr} of the ${values.rows.length} workloads.
+	const { makeEmoji: sample } = values;
+	const rows = [
+		["wtfgif smallest (default)", sample.smallest],
+		["wtfgif fastest", sample],
+		["image-q + omggif", sample.javascript],
+		["sharp", sample.native],
+	].map(
+		([label, row]) =>
+			`| ${label} | ${row.medianMs.toFixed(3)} ms | ${row.p95Ms.toFixed(3)} ms | ${row.firstGifMedianMs.toFixed(2)} ms | ${row.bytes.toLocaleString("en-US")} | ${formatPsnr(row)} |`,
+	);
+	return `These results use the ${sample.fixture.width}×${sample.fixture.height} MakeEmoji animation with ${sample.fixture.frameCount} frames.
+The first two times measure the first encode after initialization.
+The total includes the package import, initialization, and first encode in the same process.
 
-The default smallest mode writes the same pixels in ${values.smallestSize.minimum.toFixed(2)}×–${values.smallestSize.maximum.toFixed(2)}× the bytes of the fastest
-mode (**${values.smallestSize.mean.toFixed(2)}× geometric mean**) and ${values.smallestTime.mean.toFixed(1)}× its time. That is still **${times(values.smallestJavascriptSpeed.minimum)}–${times(values.smallestJavascriptSpeed.maximum)}**
-faster than image-q + omggif and **${times(values.smallestNativeSpeed.minimum)}–${times(values.smallestNativeSpeed.maximum)}** faster than sharp, with files
-${values.smallestJavascriptSize.mean.toFixed(2)}× and ${values.smallestNativeSize.mean.toFixed(2)}× their size (geometric means). MakeEmoji takes
-${makeEmoji.smallest.medianMs.toFixed(2)} ms and ${(makeEmoji.smallest.bytes / 1024).toFixed(0)} KiB.
+| Encoder | Median encode | 95th percentile | Median total | Bytes | RGB PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+${rows.join("\n")}
+
+All four results preserve binary transparency, frame delays, and the loop count.
+Higher PSNR indicates less RGB error.
+
+Across ${values.rows.length} animations, image-q + omggif took ${times(values.javascriptSpeed.mean, 1)} as long to encode
+as wtfgif in fastest mode. [sharp](https://sharp.pixelplumbing.com/) took ${times(values.nativeSpeed.mean, 1)} as long.
+The files from fastest mode were ${times(values.javascriptSize.mean, 2)} the size of the image-q files and ${times(values.nativeSize.mean, 2)} the size
+of the sharp files. The default mode used ${times(values.smallestTime.mean, 2)} the time and ${times(values.smallestSize.mean, 2)} the bytes
+of fastest mode. These ratios are geometric means. Sharp measured higher RGB
+PSNR than wtfgif on ${values.nativeHigherPsnr} of the ${values.rows.length} animations.
 
 ![wtfgif speedup over image-q + omggif and sharp on ten RGBA workloads](docs/corpus-speedup.svg)
 
-Measured on an ${receipt.environment.cpu} with Node.js ${receipt.environment.node.replace(/^v/, "")}: ${receipt.benchmark.processesPerImplementation} fresh processes per
-workload and library, wtfgif ${receipt.environment.packageVersion} at \`${receipt.environment.commit.slice(0, 7)}\`. Raw samples are in
-[\`benchmarks/corpus.json\`](benchmarks/corpus.json).`;
+The tests ran on an ${receipt.environment.cpu} with Node.js ${receipt.environment.node.replace(/^v/, "")}.
+Each encoder used ${receipt.benchmark.processesPerImplementation} fresh processes per animation.
+See [the samples](benchmarks/corpus.json) for wtfgif ${receipt.environment.packageVersion} at \`${receipt.environment.commit.slice(0, 7)}\`.`;
 }
 
 function readmeStartup(receipt) {
-	const { rows, makeEmoji } = corpusSummary(receipt);
+	const { rows } = corpusSummary(receipt);
 	const samples = rows.flatMap((row) => row.smallest.initializeSamplesMs);
 	return `- **Startup time.** Call \`initializeWasmGlobally()\` once at startup. It loads
   WebAssembly and encodes test images. The median time to load and initialize
   wtfgif was **${median(samples).toFixed(1)} ms** across ${samples.length} fresh Node.js processes in the default mode.
-  The encode times above exclude this work. For one MakeEmoji GIF per process,
-  the median total was **${makeEmoji.smallest.firstGifMedianMs.toFixed(1)} ms** for wtfgif in the default mode,
-  **${makeEmoji.javascript.firstGifMedianMs.toFixed(1)} ms** for image-q + omggif, and **${makeEmoji.native.firstGifMedianMs.toFixed(1)} ms** for sharp.
-  Each total includes package loading, initialization, and the first encode in the same process.`;
+  The total time in the table includes this work.`;
 }
 
 function corpusReceipt(receipt) {
@@ -130,9 +125,7 @@ ${rows.join("\n")}
 Against image-q + omggif the observed range is ${javascriptSpeed.minimum.toFixed(2)}×–${javascriptSpeed.maximum.toFixed(2)}×, with a ${javascriptSpeed.mean.toFixed(2)}× geometric-mean
 speedup, and wtfgif's files are ${javascriptSize.minimum.toFixed(2)}×–${javascriptSize.maximum.toFixed(2)}× the size (${javascriptSize.mean.toFixed(2)}× geometric mean). Against
 sharp the range is ${nativeSpeed.minimum.toFixed(2)}×–${nativeSpeed.maximum.toFixed(2)}× (${nativeSpeed.mean.toFixed(2)}× geometric mean), and wtfgif's files are
-${nativeSize.minimum.toFixed(2)}×–${nativeSize.maximum.toFixed(2)}× the size (${nativeSize.mean.toFixed(2)}× geometric mean). This is the library's intended
-tradeoff: encode latency takes priority over compression ratio and palette
-quality.
+${nativeSize.minimum.toFixed(2)}×–${nativeSize.maximum.toFixed(2)}× the size (${nativeSize.mean.toFixed(2)}× geometric mean).
 
 ### Smallest mode
 
@@ -145,7 +138,7 @@ ${values.rows
 	)
 	.join("\n")}
 
-The smallest mode decodes to the same pixels as the fastest mode; it also codes
+The smallest mode gives the same pixels as the fastest mode. It also codes
 each image with full-dictionary LZW and keeps the shorter stream, so it is
 never larger. Its files are ${values.smallestSize.minimum.toFixed(2)}×–${values.smallestSize.maximum.toFixed(2)}× the fastest mode's (${values.smallestSize.mean.toFixed(2)}× geometric
 mean) at ${values.smallestTime.minimum.toFixed(2)}×–${values.smallestTime.maximum.toFixed(2)}× its time (${values.smallestTime.mean.toFixed(2)}×).
@@ -183,7 +176,7 @@ The JavaScript baseline uses image-q \`rgbquant\` palette generation and
 nearest-color mapping followed by omggif LZW. The native baseline is sharp
 ${receipt.environment.runtimes["sharp-effort1"]?.sharp ?? ""} with libvips ${receipt.environment.runtimes["sharp-effort1"]?.vips ?? ""} at \`gif({ effort: 1, dither: 0 })\`, its
 fastest setting, without dithering to match wtfgif. sharp receives RGBA with
-alpha already thresholded, because it has no threshold option; that pass is
+alpha already thresholded. The adapter applies the threshold
 inside its timed call. Each sharp process first encodes a fixed 2×2 animation
 so that libvips' one-time saver and thread-pool setup stays outside the clock,
 as wtfgif's initialization does. In the main table wtfgif runs its fastest
@@ -238,8 +231,8 @@ function readmePareto(receipt) {
 ${transparency}
 The frontier includes ${list(frontier.map((row) => row.label))}.
 No other measured configuration was both faster and smaller. Labels give RGB
-PSNR, since size alone does not show palette quality. Medians of ${receipt.benchmark.processesPerImplementation} fresh processes per
-encoder; raw data in [\`benchmarks/pareto.json\`](benchmarks/pareto.json). gif.js
+PSNR, since size alone does not show palette quality. Each median uses ${receipt.benchmark.processesPerImplementation} fresh processes per
+encoder. See [\`benchmarks/pareto.json\`](benchmarks/pareto.json). gif.js
 needs browser workers, so it appears only in the Chrome comparison below.`;
 }
 
@@ -271,7 +264,7 @@ The external Wasm libraries and sharp encode a fixed 2×2 animation during initi
 wtfgif uses its standard initialization. The PSNR here counts
 a pixel decoded transparent where the source is opaque as black.
 ${receipt.benchmark.excluded} FFmpeg (GPL-2.0) and gifski (AGPL-3.0) are
-development dependencies of this benchmark only; the published package does
+development dependencies of this benchmark only. The published package does
 not include or link them.
 Run \`npm run bench:pareto\` to measure it and \`npm run bench:charts\` to render
 [\`docs/encoder-pareto.svg\`](docs/encoder-pareto.svg).`;
@@ -300,8 +293,8 @@ Encoding the same ${receipt.fixture.frames}-frame ${receipt.fixture.width}×${re
 public API in ${receipt.environment.browser.replace(/^Google /, "")}, wtfgif took **${wtfgif.medianMs.toFixed(2)} ms** (${formatKilobytes(wtfgif.bytes)}) in its fastest mode and
 **${wtfgifSmallest.medianMs.toFixed(2)} ms** (${formatKilobytes(wtfgifSmallest.bytes)}) in its smallest mode. The other five took
 ${Math.min(...competitors.map((row) => row.medianMs)).toFixed(0)}–${Math.max(...competitors.map((row) => row.medianMs)).toFixed(0)} ms (**${Math.min(...competitors.map((row) => row.slowerThanWtfgif)).toFixed(0)}×–${Math.max(...competitors.map((row) => row.slowerThanWtfgif)).toFixed(0)}× slower than the fastest mode**)
-and wrote ${formatKilobytes(smallest)}–${formatKilobytes(largest)}. Medians of ${receipt.environment.iterations} fresh browser processes
-per encoder; raw data in [\`benchmarks/encoder-race.json\`](benchmarks/encoder-race.json).`;
+and wrote ${formatKilobytes(smallest)}–${formatKilobytes(largest)}. Each median uses ${receipt.environment.iterations} fresh browser processes
+per encoder. See [\`benchmarks/encoder-race.json\`](benchmarks/encoder-race.json).`;
 }
 
 function browserVersion(row) {
@@ -320,8 +313,7 @@ function browserReceipt(receipt) {
 		const advantage = ours ? "—" : `**${row.slowerThanWtfgif.toFixed(2)}×**`;
 		return `| ${name} | ${browserVersion(row)} | ${median} | ${advantage} | ${row.bytes.toLocaleString("en-US")} | ${row.psnrDb.toFixed(2)} dB | ${Number(row.alphaAccuracyPercent.toFixed(2))}% |`;
 	});
-	return `This is public-API time-to-result. It is not a codec-kernel
-microbenchmark or an equal-file-size comparison. The gif.js and
+	return `The timer measures the public API call until the GIF is ready. The gif.js and
 gif.js.optimized APIs create workers when \`render()\` begins, so worker creation
 is inside their timed jobs. The README chart uses bar length for median encode
 time. It marks 100× wtfgif latency with a dashed reference line. It also gives
@@ -331,12 +323,13 @@ each encoder's emitted GIF size, relative slowdown, PSNR, and alpha agreement.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 ${tableRows.join("\n")}
 
+The test used ${receipt.environment.browser} on an ${receipt.environment.cpu}.
 The browser receipt records wtfgif ${receipt.environment.packageVersion} at ${receipt.environment.dirty ? "dirty" : "clean"} commit
 \`${receipt.environment.commit}\`, together with the package-lock
 hash and complete runtime environment. wtfgif's median is ${wtfgif.medianMs.toFixed(3)} ms.
 
 Every output must parse as an ${receipt.fixture.frames}-frame ${receipt.fixture.width}×${receipt.fixture.height} animation with exact 100 ms
-delays before its sample is accepted. The validator composites all frames,
+delays and an infinite loop. The validator composites all frames,
 measures RGB PSNR on source-opaque pixels, and measures binary alpha agreement
 over every pixel. Raw timings and interquartile values are committed in
 [\`benchmarks/encoder-race.json\`](benchmarks/encoder-race.json). The README chart

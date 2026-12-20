@@ -6,9 +6,9 @@
 <text x="40" y="46" font-size="25" font-weight="700">wtfgif fastest-mode speedup on 10 RGBA workloads</text>
 <text x="40" y="74" font-size="14" fill="#51606a">Cold-cache first real encode after initialization · 40 fresh Node processes per encoder · logarithmic axis, longer is faster</text>
 <rect x="40" y="92" width="14" height="14" rx="2" fill="#0d8f6f"/>
-<text x="62" y="104" font-size="13">vs image-q + omggif (JavaScript): 119×–593× (230× geometric mean)</text>
+<text x="62" y="104" font-size="13">vs image-q + omggif (JavaScript): 151×–962× (306× geometric mean)</text>
 <rect x="40" y="114" width="14" height="14" rx="2" fill="#3b6fd6"/>
-<text x="62" y="126" font-size="13">vs sharp (libvips), effort 1, no dither (native): 13×–132× (36× geometric mean)</text>
+<text x="62" y="126" font-size="13">vs sharp (libvips), effort 1, no dither (native): 12×–116× (34× geometric mean)</text>
 <line x1="250" y1="152" x2="250" y2="1236" stroke="#e3e8eb" stroke-width="1"/>
 <text x="250" y="146" text-anchor="middle" font-size="11" fill="#687780">1×</text>
 <line x1="500" y1="152" x2="500" y2="1236" stroke="#e3e8eb" stroke-width="1"/>
@@ -19,95 +19,95 @@
 <text x="1000" y="146" text-anchor="middle" font-size="11" fill="#687780">1000×</text>
 <text x="220" y="188" text-anchor="end" font-size="14" font-weight="600">MakeEmoji production sample</text>
 <text x="220" y="204" text-anchor="end" font-size="11" fill="#687780">128×128×8</text>
-<rect x="250" y="170" width="591.22" height="18" rx="3" fill="#0d8f6f"/>
-<text x="849.22" y="184" font-size="12" font-weight="700">231.7×</text>
-<rect x="250" y="192" width="386.98" height="18" rx="3" fill="#3b6fd6"/>
-<text x="644.98" y="206" font-size="12" font-weight="700">35.3×</text>
-<text x="250" y="228" font-size="11" fill="#51606a">0.663 ms wtfgif fastest · 153.5 ms image-q + omggif · 23.4 ms sharp</text>
-<text x="250" y="243" font-size="11" fill="#687780">fastest size 1.90× image-q + omggif, 0.99× sharp · RGB 34.1 dB wtfgif, 31.8 dB image-q + omggif, 40.8 dB sharp</text>
-<text x="250" y="258" font-size="11" fill="#0b6e55">smallest mode 1.329 ms, 0.55× fastest's size · 1.05× image-q + omggif, 0.54× sharp · same pixels</text>
+<rect x="250" y="170" width="617.88" height="18" rx="3" fill="#0d8f6f"/>
+<text x="875.88" y="184" font-size="12" font-weight="700">296.2×</text>
+<rect x="250" y="192" width="382.65" height="18" rx="3" fill="#3b6fd6"/>
+<text x="640.65" y="206" font-size="12" font-weight="700">33.9×</text>
+<text x="250" y="228" font-size="11" fill="#51606a">0.705 ms wtfgif fastest · 208.8 ms image-q + omggif · 23.9 ms sharp</text>
+<text x="250" y="243" font-size="11" fill="#687780">fastest size 1.95× image-q + omggif, 0.99× sharp · RGB 34.1 dB wtfgif, 31.5 dB image-q + omggif, 40.8 dB sharp</text>
+<text x="250" y="258" font-size="11" fill="#0b6e55">smallest mode 1.283 ms, 0.55× fastest's size · 1.08× image-q + omggif, 0.54× sharp · same pixels</text>
 <text x="220" y="296" text-anchor="end" font-size="14" font-weight="600">Photographic animation</text>
 <text x="220" y="312" text-anchor="end" font-size="11" fill="#687780">128×96×8</text>
-<rect x="250" y="278" width="557.52" height="18" rx="3" fill="#0d8f6f"/>
-<text x="815.52" y="292" font-size="12" font-weight="700">169.9×</text>
-<rect x="250" y="300" width="366.9" height="18" rx="3" fill="#3b6fd6"/>
-<text x="624.9" y="314" font-size="12" font-weight="700">29.3×</text>
-<text x="250" y="336" font-size="11" fill="#51606a">0.447 ms wtfgif fastest · 76.0 ms image-q + omggif · 13.1 ms sharp</text>
-<text x="250" y="351" font-size="11" fill="#687780">fastest size 1.52× image-q + omggif, 1.35× sharp · RGB 38.2 dB wtfgif, 38.6 dB image-q + omggif, 49.7 dB sharp</text>
-<text x="250" y="366" font-size="11" fill="#0b6e55">smallest mode 1.068 ms, 0.61× fastest's size · 0.92× image-q + omggif, 0.82× sharp · same pixels</text>
+<rect x="250" y="278" width="549.33" height="18" rx="3" fill="#0d8f6f"/>
+<text x="807.33" y="292" font-size="12" font-weight="700">157.5×</text>
+<rect x="250" y="300" width="367.44" height="18" rx="3" fill="#3b6fd6"/>
+<text x="625.44" y="314" font-size="12" font-weight="700">29.5×</text>
+<text x="250" y="336" font-size="11" fill="#51606a">0.445 ms wtfgif fastest · 70.1 ms image-q + omggif · 13.1 ms sharp</text>
+<text x="250" y="351" font-size="11" fill="#687780">fastest size 1.52× image-q + omggif, 1.35× sharp · RGB 38.2 dB wtfgif, 38.5 dB image-q + omggif, 49.7 dB sharp</text>
+<text x="250" y="366" font-size="11" fill="#0b6e55">smallest mode 1.055 ms, 0.61× fastest's size · 0.93× image-q + omggif, 0.82× sharp · same pixels</text>
 <text x="220" y="404" text-anchor="end" font-size="14" font-weight="600">Pixel art</text>
 <text x="220" y="420" text-anchor="end" font-size="11" fill="#687780">64×64×12</text>
-<rect x="250" y="386" width="558.54" height="18" rx="3" fill="#0d8f6f"/>
-<text x="816.54" y="400" font-size="12" font-weight="700">171.5×</text>
-<rect x="250" y="408" width="307.57" height="18" rx="3" fill="#3b6fd6"/>
-<text x="565.57" y="422" font-size="12" font-weight="700">17.0×</text>
-<text x="250" y="444" font-size="11" fill="#51606a">0.167 ms wtfgif fastest · 28.6 ms image-q + omggif · 2.830 ms sharp</text>
+<rect x="250" y="386" width="544.57" height="18" rx="3" fill="#0d8f6f"/>
+<text x="802.57" y="400" font-size="12" font-weight="700">150.8×</text>
+<rect x="250" y="408" width="294.2" height="18" rx="3" fill="#3b6fd6"/>
+<text x="552.2" y="422" font-size="12" font-weight="700">15.0×</text>
+<text x="250" y="444" font-size="11" fill="#51606a">0.187 ms wtfgif fastest · 28.3 ms image-q + omggif · 2.816 ms sharp</text>
 <text x="250" y="459" font-size="11" fill="#687780">fastest size 0.68× image-q + omggif, 2.46× sharp · RGB lossless wtfgif, lossless image-q + omggif, 55.3 dB sharp</text>
-<text x="250" y="474" font-size="11" fill="#0b6e55">smallest mode 0.252 ms, 0.41× fastest's size · 0.28× image-q + omggif, 1.00× sharp · same pixels</text>
+<text x="250" y="474" font-size="11" fill="#0b6e55">smallest mode 0.233 ms, 0.41× fastest's size · 0.28× image-q + omggif, 1.00× sharp · same pixels</text>
 <text x="220" y="512" text-anchor="end" font-size="14" font-weight="600">Smooth gradients</text>
 <text x="220" y="528" text-anchor="end" font-size="11" fill="#687780">128×128×8</text>
-<rect x="250" y="494" width="577.24" height="18" rx="3" fill="#0d8f6f"/>
-<text x="835.24" y="508" font-size="12" font-weight="700">203.7×</text>
-<rect x="250" y="516" width="438.62" height="18" rx="3" fill="#3b6fd6"/>
-<text x="696.62" y="530" font-size="12" font-weight="700">56.8×</text>
-<text x="250" y="552" font-size="11" fill="#51606a">0.665 ms wtfgif fastest · 135.4 ms image-q + omggif · 37.8 ms sharp</text>
-<text x="250" y="567" font-size="11" fill="#687780">fastest size 1.70× image-q + omggif, 0.60× sharp · RGB 27.8 dB wtfgif, 10.8 dB image-q + omggif, 35.1 dB sharp</text>
-<text x="250" y="582" font-size="11" fill="#0b6e55">smallest mode 1.594 ms, 0.87× fastest's size · 1.48× image-q + omggif, 0.52× sharp · same pixels</text>
+<rect x="250" y="494" width="644.82" height="18" rx="3" fill="#0d8f6f"/>
+<text x="902.82" y="508" font-size="12" font-weight="700">379.6×</text>
+<rect x="250" y="516" width="438.84" height="18" rx="3" fill="#3b6fd6"/>
+<text x="696.84" y="530" font-size="12" font-weight="700">56.9×</text>
+<text x="250" y="552" font-size="11" fill="#51606a">0.666 ms wtfgif fastest · 252.6 ms image-q + omggif · 37.9 ms sharp</text>
+<text x="250" y="567" font-size="11" fill="#687780">fastest size 1.00× image-q + omggif, 0.60× sharp · RGB 27.8 dB wtfgif, 12.6 dB image-q + omggif, 35.1 dB sharp</text>
+<text x="250" y="582" font-size="11" fill="#0b6e55">smallest mode 1.580 ms, 0.87× fastest's size · 0.87× image-q + omggif, 0.52× sharp · same pixels</text>
 <text x="220" y="620" text-anchor="end" font-size="14" font-weight="600">Deterministic noise</text>
 <text x="220" y="636" text-anchor="end" font-size="11" fill="#687780">128×128×8</text>
-<rect x="250" y="602" width="611.04" height="18" rx="3" fill="#0d8f6f"/>
-<text x="869.04" y="616" font-size="12" font-weight="700">278.1×</text>
-<rect x="250" y="624" width="530.37" height="18" rx="3" fill="#3b6fd6"/>
-<text x="788.37" y="638" font-size="12" font-weight="700">132.3×</text>
-<text x="250" y="660" font-size="11" fill="#51606a">0.403 ms wtfgif fastest · 112.1 ms image-q + omggif · 53.3 ms sharp</text>
+<rect x="250" y="602" width="611.12" height="18" rx="3" fill="#0d8f6f"/>
+<text x="869.12" y="616" font-size="12" font-weight="700">278.3×</text>
+<rect x="250" y="624" width="516" height="18" rx="3" fill="#3b6fd6"/>
+<text x="774" y="638" font-size="12" font-weight="700">115.9×</text>
+<text x="250" y="660" font-size="11" fill="#51606a">0.465 ms wtfgif fastest · 129.5 ms image-q + omggif · 53.9 ms sharp</text>
 <text x="250" y="675" font-size="11" fill="#687780">fastest size 7.28× image-q + omggif, 1.22× sharp · RGB 26.3 dB wtfgif, 10.3 dB image-q + omggif, 25.7 dB sharp</text>
-<text x="250" y="690" font-size="11" fill="#0b6e55">smallest mode 1.175 ms, 0.84× fastest's size · 6.15× image-q + omggif, 1.03× sharp · same pixels</text>
+<text x="250" y="690" font-size="11" fill="#0b6e55">smallest mode 1.181 ms, 0.84× fastest's size · 6.15× image-q + omggif, 1.03× sharp · same pixels</text>
 <text x="220" y="728" text-anchor="end" font-size="14" font-weight="600">Transparent edges</text>
 <text x="220" y="744" text-anchor="end" font-size="11" fill="#687780">128×128×8</text>
-<rect x="250" y="710" width="519.18" height="18" rx="3" fill="#0d8f6f"/>
-<text x="777.18" y="724" font-size="12" font-weight="700">119.3×</text>
-<rect x="250" y="732" width="393.31" height="18" rx="3" fill="#3b6fd6"/>
-<text x="651.31" y="746" font-size="12" font-weight="700">37.4×</text>
-<text x="250" y="768" font-size="11" fill="#51606a">0.410 ms wtfgif fastest · 48.9 ms image-q + omggif · 15.3 ms sharp</text>
-<text x="250" y="783" font-size="11" fill="#687780">fastest size 2.10× image-q + omggif, 0.64× sharp · RGB 36.7 dB wtfgif, 8.9 dB image-q + omggif, 37.9 dB sharp</text>
-<text x="250" y="798" font-size="11" fill="#0b6e55">smallest mode 0.743 ms, 0.95× fastest's size · 1.99× image-q + omggif, 0.60× sharp · same pixels</text>
+<rect x="250" y="710" width="621.22" height="18" rx="3" fill="#0d8f6f"/>
+<text x="879.22" y="724" font-size="12" font-weight="700">305.4×</text>
+<rect x="250" y="732" width="383.49" height="18" rx="3" fill="#3b6fd6"/>
+<text x="641.49" y="746" font-size="12" font-weight="700">34.2×</text>
+<text x="250" y="768" font-size="11" fill="#51606a">0.471 ms wtfgif fastest · 143.9 ms image-q + omggif · 16.1 ms sharp</text>
+<text x="250" y="783" font-size="11" fill="#687780">fastest size 1.01× image-q + omggif, 0.64× sharp · RGB 36.7 dB wtfgif, 31.1 dB image-q + omggif, 37.9 dB sharp</text>
+<text x="250" y="798" font-size="11" fill="#0b6e55">smallest mode 0.793 ms, 0.95× fastest's size · 0.96× image-q + omggif, 0.60× sharp · same pixels</text>
 <text x="220" y="836" text-anchor="end" font-size="14" font-weight="600">Disjoint frame palettes</text>
 <text x="220" y="852" text-anchor="end" font-size="11" fill="#687780">128×128×8</text>
-<rect x="250" y="818" width="581.76" height="18" rx="3" fill="#0d8f6f"/>
-<text x="839.76" y="832" font-size="12" font-weight="700">212.3×</text>
-<rect x="250" y="840" width="275.34" height="18" rx="3" fill="#3b6fd6"/>
-<text x="533.34" y="854" font-size="12" font-weight="700">12.6×</text>
-<text x="250" y="876" font-size="11" fill="#51606a">0.332 ms wtfgif fastest · 70.5 ms image-q + omggif · 4.191 ms sharp</text>
+<rect x="250" y="818" width="573.12" height="18" rx="3" fill="#0d8f6f"/>
+<text x="831.12" y="832" font-size="12" font-weight="700">196.1×</text>
+<rect x="250" y="840" width="266.51" height="18" rx="3" fill="#3b6fd6"/>
+<text x="524.51" y="854" font-size="12" font-weight="700">11.6×</text>
+<text x="250" y="876" font-size="11" fill="#51606a">0.377 ms wtfgif fastest · 73.9 ms image-q + omggif · 4.385 ms sharp</text>
 <text x="250" y="891" font-size="11" fill="#687780">fastest size 1.96× image-q + omggif, 1.97× sharp · RGB lossless wtfgif, lossless image-q + omggif, 51.1 dB sharp</text>
-<text x="250" y="906" font-size="11" fill="#0b6e55">smallest mode 0.937 ms, 0.51× fastest's size · 1.00× image-q + omggif, 1.00× sharp · same pixels</text>
+<text x="250" y="906" font-size="11" fill="#0b6e55">smallest mode 0.930 ms, 0.51× fastest's size · 1.00× image-q + omggif, 1.00× sharp · same pixels</text>
 <text x="220" y="944" text-anchor="end" font-size="14" font-weight="600">Nearly static animation</text>
 <text x="220" y="960" text-anchor="end" font-size="11" fill="#687780">128×128×12</text>
-<rect x="250" y="926" width="640.19" height="18" rx="3" fill="#0d8f6f"/>
-<text x="898.19" y="940" font-size="12" font-weight="700">363.7×</text>
-<rect x="250" y="948" width="326.26" height="18" rx="3" fill="#3b6fd6"/>
-<text x="584.26" y="962" font-size="12" font-weight="700">20.2×</text>
-<text x="250" y="984" font-size="11" fill="#51606a">0.240 ms wtfgif fastest · 87.1 ms image-q + omggif · 4.835 ms sharp</text>
+<rect x="250" y="926" width="642.02" height="18" rx="3" fill="#0d8f6f"/>
+<text x="900.02" y="940" font-size="12" font-weight="700">369.9×</text>
+<rect x="250" y="948" width="330.53" height="18" rx="3" fill="#3b6fd6"/>
+<text x="588.53" y="962" font-size="12" font-weight="700">21.0×</text>
+<text x="250" y="984" font-size="11" fill="#51606a">0.254 ms wtfgif fastest · 94.1 ms image-q + omggif · 5.340 ms sharp</text>
 <text x="250" y="999" font-size="11" fill="#687780">fastest size 0.37× image-q + omggif, 2.41× sharp · RGB lossless wtfgif, lossless image-q + omggif, 50.5 dB sharp</text>
-<text x="250" y="1014" font-size="11" fill="#0b6e55">smallest mode 0.390 ms, 0.41× fastest's size · 0.15× image-q + omggif, 1.00× sharp · same pixels</text>
+<text x="250" y="1014" font-size="11" fill="#0b6e55">smallest mode 0.434 ms, 0.41× fastest's size · 0.15× image-q + omggif, 1.00× sharp · same pixels</text>
 <text x="220" y="1052" text-anchor="end" font-size="14" font-weight="600">Tiny animation</text>
 <text x="220" y="1068" text-anchor="end" font-size="11" fill="#687780">16×16×6</text>
-<rect x="250" y="1034" width="693.32" height="18" rx="3" fill="#0d8f6f"/>
-<text x="951.32" y="1048" font-size="12" font-weight="700">593.3×</text>
-<rect x="250" y="1056" width="454.69" height="18" rx="3" fill="#3b6fd6"/>
-<text x="712.69" y="1070" font-size="12" font-weight="700">65.9×</text>
-<text x="250" y="1092" font-size="11" fill="#51606a">0.096 ms wtfgif fastest · 57.0 ms image-q + omggif · 6.333 ms sharp</text>
+<rect x="250" y="1034" width="663.66" height="18" rx="3" fill="#0d8f6f"/>
+<text x="921.66" y="1048" font-size="12" font-weight="700">451.5×</text>
+<rect x="250" y="1056" width="426.18" height="18" rx="3" fill="#3b6fd6"/>
+<text x="684.18" y="1070" font-size="12" font-weight="700">50.7×</text>
+<text x="250" y="1092" font-size="11" fill="#51606a">0.128 ms wtfgif fastest · 57.8 ms image-q + omggif · 6.484 ms sharp</text>
 <text x="250" y="1107" font-size="11" fill="#687780">fastest size 1.16× image-q + omggif, 0.41× sharp · RGB 28.4 dB wtfgif, 22.2 dB image-q + omggif, 50.1 dB sharp</text>
-<text x="250" y="1122" font-size="11" fill="#0b6e55">smallest mode 0.139 ms, 0.77× fastest's size · 0.90× image-q + omggif, 0.32× sharp · same pixels</text>
+<text x="250" y="1122" font-size="11" fill="#0b6e55">smallest mode 0.122 ms, 0.77× fastest's size · 0.90× image-q + omggif, 0.32× sharp · same pixels</text>
 <text x="220" y="1160" text-anchor="end" font-size="14" font-weight="600">One-megapixel animation</text>
 <text x="220" y="1176" text-anchor="end" font-size="11" fill="#687780">512×512×4</text>
-<rect x="250" y="1142" width="575.16" height="18" rx="3" fill="#0d8f6f"/>
-<text x="833.16" y="1156" font-size="12" font-weight="700">199.8×</text>
-<rect x="250" y="1164" width="425.65" height="18" rx="3" fill="#3b6fd6"/>
-<text x="683.65" y="1178" font-size="12" font-weight="700">50.4×</text>
-<text x="250" y="1200" font-size="11" fill="#51606a">2.933 ms wtfgif fastest · 586.1 ms image-q + omggif · 147.9 ms sharp</text>
-<text x="250" y="1215" font-size="11" fill="#687780">fastest size 22.42× image-q + omggif, 1.71× sharp · RGB 28.8 dB wtfgif, 7.9 dB image-q + omggif, 33.5 dB sharp</text>
-<text x="250" y="1230" font-size="11" fill="#0b6e55">smallest mode 9.993 ms, 0.52× fastest's size · 11.73× image-q + omggif, 0.90× sharp · same pixels</text>
+<rect x="250" y="1142" width="745.8" height="18" rx="3" fill="#0d8f6f"/>
+<text x="1003.8" y="1156" font-size="12" font-weight="700">962.1×</text>
+<rect x="250" y="1164" width="425.87" height="18" rx="3" fill="#3b6fd6"/>
+<text x="683.87" y="1178" font-size="12" font-weight="700">50.5×</text>
+<text x="250" y="1200" font-size="11" fill="#51606a">2.899 ms wtfgif fastest · 2789.1 ms image-q + omggif · 146.5 ms sharp</text>
+<text x="250" y="1215" font-size="11" fill="#687780">fastest size 1.96× image-q + omggif, 1.71× sharp · RGB 28.8 dB wtfgif, 27.5 dB image-q + omggif, 33.5 dB sharp</text>
+<text x="250" y="1230" font-size="11" fill="#0b6e55">smallest mode 9.912 ms, 0.52× fastest's size · 1.02× image-q + omggif, 0.90× sharp · same pixels</text>
 <text x="40" y="1281" font-size="12" fill="#687780">Latency includes palette creation, mapping, LZW, and GIF assembly · every output has exact shape, timing, and binary alpha · sharp may use a palette per frame.</text>
-<text x="40" y="1303" font-size="12" fill="#687780">Apple M3 Pro · Node v22.23.2 · wtfgif 3.3.0 · no known palette, source cache, or reused result</text>
+<text x="40" y="1303" font-size="12" fill="#687780">Apple M3 Pro · Node v22.23.4 · wtfgif 3.4.0 · no known palette, source cache, or reused result</text>
 </g>
 </svg>

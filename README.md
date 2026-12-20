@@ -7,27 +7,18 @@
 Fast GIF encoding and omggif-compatible decoding for Node.js, browsers, Web
 Workers, and edge runtimes.
 
-wtfgif turns RGBA frames into an animated GIF in about 1.4 ms for an
-eight-frame 128×128 emoji: more than 30 times faster than every JavaScript and
-WebAssembly encoder it is benchmarked against, and faster than sharp's native
-libvips encoder on every benchmark workload. Its two modes trade bytes for
-time: `"smallest"`, the default, codes each image with full-dictionary LZW and
-keeps the shorter of that and a run-aware stream, and `"fastest"` skips the
-dictionary for about half the time and files about 1.6 times larger. Both
-decode to the same pixels: one palette per animation, so an encoder that picks
-a palette for each frame looks better. The result is a standard GIF that every
-browser and image library can read.
+Use `wtfgif/encode` to turn RGBA frames into an animated GIF. Use `wtfgif` to
+also read GIFs, edit playback, or supply your own palette.
 
-- **Fast.** A Rust/WebAssembly encoder, with SIMD where the runtime has it.
-- **Lossless after the palette.** One adaptive palette per animation, exact
-  frame delays, and exact binary transparency. Full-dictionary LZW, run
-  codes, and changed-area frames keep files compact without changing a decoded
-  pixel.
-- **A drop-in for omggif.** `GifReader` and `GifWriter` take the same
-  arguments and return the same values.
-- **Runs anywhere.** Node.js, browsers, Web Workers, Cloudflare Workers, and
-  Vercel Edge. No native addon.
-- **Typed.** Ships its own TypeScript declarations.
+- **Choose the file size or the speed.** The default mode, `"smallest"`,
+  compares two compression methods for each image. It keeps the shorter result.
+  The `"fastest"` mode skips the full LZW dictionary. Both modes give the same
+  decoded pixels, frame delays, and binary transparency.
+- **Encode with WebAssembly.** The Rust encoder uses SIMD when available.
+  You can use it without a native addon.
+- **Read and edit GIFs.** `GifReader` and `GifWriter` use the omggif API.
+  You can change frame delays and repeat counts without encoding the pixels again.
+- **Use TypeScript.** The package includes type declarations.
 
 <!-- benchmark:readme-pareto-chart:start -->
 ![Encode time against file size for 16 GIF encoder configurations](docs/encoder-pareto.svg)
@@ -62,16 +53,15 @@ const gif = encodeRgbaGifFrames({
   width,
   height,
   frames: [red, blue],
-  delay: 50, // Hundredths of a second: 50 is 500 ms per frame.
+  delay: 50, // 50 hundredths of a second is 500 ms.
   loop: 0, // Repeat forever.
-  // mode: "fastest", // About half the time for files about 1.6 times larger.
+  // mode: "fastest", // Use run codes only.
 });
 
 await writeFile("out.gif", gif);
 ```
 
-Each frame holds `width × height × 4` bytes of red, green, blue, and alpha:
-the same layout as `ImageData.data`.
+Each frame holds `width × height × 4` bytes in the same RGBA order as `ImageData.data`.
 
 ### From a canvas
 
@@ -118,62 +108,70 @@ reader.dispose();
 
 ## Replacing omggif
 
-Change the import:
+Change the import statement.
 
 ```diff
 - import { GifReader, GifWriter } from "omggif";
 + import { GifReader, GifWriter } from "wtfgif";
 ```
 
-`GifReader` and `GifWriter` have omggif's constructors, methods, and return
-values, and accept the same plain arrays, typed arrays, and Node.js buffers.
-Decoded pixels match omggif's exactly. Two things differ:
+Both classes accept plain arrays, typed arrays, and Node.js buffers.
 
-- `GifWriter` writes LZW codes without building omggif's full dictionary, so
-  it is much faster and its files are larger.
-- `GifReader` decodes in WebAssembly when it is available: in Node.js the
-  module loads on first use, and in browsers after
-  `await initializeWasmGlobally()`. Until then it uses JavaScript. Both produce
-  the same pixels.
+- `GifWriter` writes LZW codes without a full dictionary. This can increase the file size.
+- In Node.js, `GifReader` loads WebAssembly on first use. In a browser, the reader
+  uses JavaScript until you call `await initializeWasmGlobally()`.
+- Both decoders put interlaced rows in display order. On short images, this can
+  give different pixels from omggif.
 
-Beyond omggif, `GifReader` adds `preparePlayback()` for composited frames and
-`decodeAndBlitCompositedFrameRGBA()` for one composited frame.
+Use `reader.preparePlayback()` to keep decoded frames for repeated playback.
+Use `reader.decodeAndBlitCompositedFrameRGBA(index, pixels)` to get one frame.
+The decoder applies the disposal rule for each preceding frame.
+
+Use `reader.preparePlayback({ maxBytes: 8 * 1024 * 1024 })` to limit stored
+pixel data to 8 MiB. The reader throws an error if the frames exceed this limit.
+The decoder also needs temporary memory. Prepared frames stay valid when other
+operations increase WebAssembly memory. Call `dispose()` when you finish playback.
 
 ## Performance and tradeoffs
 
 <!-- benchmark:readme-corpus:start -->
-On 10 arbitrary-RGBA workloads, wtfgif's first encode in its fastest mode is **119×–593× faster**
-than image-q + omggif (**230× geometric mean**) and **13×–132× faster** than
-[sharp](https://sharp.pixelplumbing.com/), the native libvips encoder, at its fastest setting (**36× geometric mean**).
-The real 128×128×8 MakeEmoji animation takes **0.66 ms**, against
-154 ms for image-q + omggif and 23 ms for sharp. wtfgif's files are 0.37×–22.42× the size of
-image-q + omggif's (1.99× geometric mean) and 0.41×–2.46× the size of sharp's
-(1.18×). sharp, which can choose a palette for each frame, measures higher
-RGB quality on 6 of the 10 workloads.
+These results use the 128×128 MakeEmoji animation with 8 frames.
+The first two times measure the first encode after initialization.
+The total includes the package import, initialization, and first encode in the same process.
 
-The default smallest mode writes the same pixels in 0.41×–0.95× the bytes of the fastest
-mode (**0.62× geometric mean**) and 2.1× its time. That is still **59×–412×**
-faster than image-q + omggif and **4×–46×** faster than sharp, with files
-1.23× and 0.73× their size (geometric means). MakeEmoji takes
-1.33 ms and 40 KiB.
+| Encoder | Median encode | 95th percentile | Median total | Bytes | RGB PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| wtfgif smallest (default) | 1.283 ms | 1.525 ms | 24.02 ms | 41,422 | 34.12 dB |
+| wtfgif fastest | 0.705 ms | 1.208 ms | 23.49 ms | 74,914 | 34.12 dB |
+| image-q + omggif | 208.824 ms | 271.040 ms | 213.47 ms | 38,339 | 31.47 dB |
+| sharp | 23.925 ms | 36.168 ms | 50.76 ms | 76,024 | 40.80 dB |
+
+All four results preserve binary transparency, frame delays, and the loop count.
+Higher PSNR indicates less RGB error.
+
+Across 10 animations, image-q + omggif took 305.8× as long to encode
+as wtfgif in fastest mode. [sharp](https://sharp.pixelplumbing.com/) took 34.1× as long.
+The files from fastest mode were 1.38× the size of the image-q files and 1.18× the size
+of the sharp files. The default mode used 1.94× the time and 0.62× the bytes
+of fastest mode. These ratios are geometric means. Sharp measured higher RGB
+PSNR than wtfgif on 6 of the 10 animations.
 
 ![wtfgif speedup over image-q + omggif and sharp on ten RGBA workloads](docs/corpus-speedup.svg)
 
-Measured on an Apple M3 Pro with Node.js 22.23.2: 40 fresh processes per
-workload and library, wtfgif 3.3.0 at `84eda6f`. Raw samples are in
-[`benchmarks/corpus.json`](benchmarks/corpus.json).
+The tests ran on an Apple M3 Pro with Node.js 22.23.4.
+Each encoder used 40 fresh processes per animation.
+See [the samples](benchmarks/corpus.json) for wtfgif 3.4.0 at `641e25d`.
 <!-- benchmark:readme-corpus:end -->
 
 ### Speed against file size
 
 <!-- benchmark:readme-pareto:start -->
-The chart at the top of this page runs the same MakeEmoji animation through
-every encoder that runs in Node: pure
-JavaScript libraries, sharp at four effort levels, and Wasm builds of gifski,
-libvips, ImageMagick, and FFmpeg. gif-encoder-2 (82%), gifencoder (82%), and ffmpeg.wasm (86%) get some pixels' transparency wrong. On the frontier, where no other encoder is both
-faster and smaller: wtfgif fastest, wtfgif smallest, image-q + omggif, and gifenc. Labels give RGB
-PSNR, since size alone does not show palette quality. Medians of 40 fresh processes per
-encoder; raw data in [`benchmarks/pareto.json`](benchmarks/pareto.json). gif.js
+The chart compares 16 encoder configurations in Node.js on the same MakeEmoji animation.
+Transparency matched fewer than 100% of pixels for gifencoder (99.77%), gif-encoder-2 (99.77%), and ffmpeg.wasm (85.88%).
+The frontier includes wtfgif fastest, wtfgif smallest, gifenc, and image-q + omggif.
+No other measured configuration was both faster and smaller. Labels give RGB
+PSNR, since size alone does not show palette quality. Each median uses 40 fresh processes per
+encoder. See [`benchmarks/pareto.json`](benchmarks/pareto.json). gif.js
 needs browser workers, so it appears only in the Chrome comparison below.
 <!-- benchmark:readme-pareto:end -->
 
@@ -183,35 +181,30 @@ needs browser workers, so it appears only in the Chrome comparison below.
 ![Encode time in Chrome for wtfgif's two modes and five other GIF encoders](docs/encoder-race.svg)
 
 Encoding the same 8-frame 128×128 MakeEmoji animation through each library's
-public API in Chrome 154.0.8037.98, wtfgif took **0.69 ms** (73 KiB) in its fastest mode and
-**1.30 ms** (40 KiB) in its smallest mode. The other five took
-90–136 ms (**132×–198× slower than the fastest mode**)
-and wrote 38 KiB–79 KiB. Medians of 15 fresh browser processes
-per encoder; raw data in [`benchmarks/encoder-race.json`](benchmarks/encoder-race.json).
+public API in Chrome 159.0.8154.108, wtfgif took **0.70 ms** (73 KiB) in its fastest mode and
+**1.25 ms** (40 KiB) in its smallest mode. The other five took
+86–159 ms (**122×–225× slower than the fastest mode**)
+and wrote 37 KiB–79 KiB. Each median uses 15 fresh browser processes
+per encoder. See [`benchmarks/encoder-race.json`](benchmarks/encoder-race.json).
 <!-- benchmark:readme-browser:end -->
 
-### What you give up for speed
+### File size, color quality, and memory
 
-- **Larger files in the fastest mode.** `mode: "fastest"` codes runs of one
-  color and stores only the changed part of each frame, but skips full LZW
-  dictionary matching. Flat art, transparent backgrounds, and mostly static
-  animations shrink a lot; photographic and noisy frames stay near their
-  uncompressed size. The default smallest mode adds full-dictionary LZW and
-  keeps whichever stream is shorter, at about twice the encode time.
-- **One palette, no dithering.** GIF allows a separate 256-color palette per
-  frame, and encoders can dither to fake missing colors. wtfgif builds one
-  palette from all frames and gives each pixel its nearest color. That's
-  faster and keeps files small, but smooth gradients can band. sharp, which can
-  choose a palette for each frame, measures higher RGB quality on most
-  benchmark workloads.
+- **Compression.** The fastest mode uses codes for runs of one color.
+  This works well for flat colors and transparent backgrounds. Photographs
+  and noise can give larger files. The default mode also tries dictionary
+  compression. It never writes a larger file than the fastest mode.
+- **Color.** The default encoder builds one palette for the animation.
+  When the colors do not fit, the encoder can group similar colors in histogram
+  cells. Pixels in a cell can share one palette entry. Individual pixels can
+  have a closer palette color. The encoder does not dither, so gradients can
+  show bands. Use `paletteMode: "local"` in `wtfgif` for a palette per frame.
+
 <!-- benchmark:readme-startup:start -->
-- **Startup work.** `initializeWasmGlobally()` loads WebAssembly and runs fixed
-  synthetic encodes so that your first real encode is fast. Loading the package
-  and initializing took **29 ms** (median across 400 fresh processes),
-  once per process and outside the timed encodes above. Do it at startup, not
-  right before your first GIF. If each process encodes a single GIF, as in a
-  cold serverless start, compare 31 ms with image-q + omggif's
-  154 ms for MakeEmoji, not 1.33 ms.
+- **Startup time.** Call `initializeWasmGlobally()` once at startup. It loads
+  WebAssembly and encodes test images. The median time to load and initialize
+  wtfgif was **23.1 ms** across 400 fresh Node.js processes in the default mode.
+  The total time in the table includes this work.
 <!-- benchmark:readme-startup:end -->
 - **Memory stays allocated.** WebAssembly memory can grow but never shrink, and
   wtfgif keeps its buffers for the next encode. After one 1920×1080×30
@@ -227,7 +220,7 @@ speed-against-size comparison) and `npm run bench:race`.
 
 ### `wtfgif/encode`
 
-The smallest entry point: only the RGBA encoder.
+Use this entry point for RGBA encoding.
 
 #### `initializeWasmGlobally(): Promise<void>`
 
@@ -241,24 +234,23 @@ prepares it. Call it once before encoding.
 | `width`, `height` | `number` | required | Size in pixels, 1–65535. |
 | `frames` | `Uint8Array` or `Uint8ClampedArray`, or an array of them | required | RGBA pixels: one buffer per frame, or every frame back to back. |
 | `frameCount` | `number` | inferred | Number of frames when `frames` is one buffer. |
-| `delay` | `number` or `number[]` | `0` | Delay in hundredths of a second, for every frame or per frame. |
-| `loop` | `number` or `null` | play once | `0` repeats forever. Other values set the GIF's repeat count. |
+| `delay` | `number`, `number[]`, or `Uint16Array` | `0` | Delay in hundredths of a second, for every frame or per frame. |
+| `loop` | `number` or `null` | play once | `0` repeats forever. Use 1–65535 for a fixed repeat count. |
 | `alphaThreshold` | `number` | `128` | Alpha values below this become transparent. |
 | `independentFrames` | `boolean` | `false` | Write every frame as a complete, full-canvas image. Files get larger, but frames can be reordered without decoding (see `CompiledGif` below). |
-| `mode` | `"smallest"` or `"fastest"` | `"smallest"` | `"smallest"` codes each image with full-dictionary LZW and with run codes and keeps the shorter result. `"fastest"` writes only the run codes: about half the time for files about 1.6 times larger, with the same decoded pixels. |
+| `mode` | `"smallest"` or `"fastest"` | `"smallest"` | Use both compression methods or only run codes. |
 
-Numeric options must be integers in range; fractions, `NaN`, and strings throw
-instead of being rounded. A frame buffer may be longer than `width × height × 4`
-bytes; the extra bytes are ignored.
+Use integers in the specified range. Fractions, `NaN`, and strings cause errors.
+When you supply separate frame buffers, the encoder ignores extra bytes at the end of each buffer.
 
 ### `wtfgif`
 
-The full package: the encoder, plus decoding and GIF editing.
+Use this entry point for encoding, decoding, and GIF editing.
 
 | Export | Purpose |
 | --- | --- |
 | `GifReader`, `GifWriter` | omggif-compatible decoder and indexed-frame writer. |
-| `encodeRgbaGifFrames` | The RGBA encoder with more controls: a fixed `palette`, `quantization` (`"quality"`, `"fast"`, or `"exact"`), and per-frame palettes. Pass `delta: false` for independent frames. `mode` defaults to `"smallest"` with the default quality encoder; options that use another encoder ignore the default and throw on an explicit `"smallest"`. |
+| `encodeRgbaGifFrames` | Use the RGBA encoder with a fixed `palette`, per-frame palettes, or `quantization` (`"quality"`, `"fast"`, or `"exact"`). |
 | `encodeIndexedGifFrames` | Encode frames that are already palette indices. |
 | `compileGif`, `CompiledGif` | Change delays or the loop count, reverse, or boomerang an existing GIF without re-encoding its pixels. |
 | `initializeWasmGlobally`, `initializeWasmModule` | Load the WebAssembly core. |
@@ -271,10 +263,15 @@ const twiceAsFast = compiled.withDelays(5).toUint8Array();
 const backwards = compiled.reverseFrames(); // Needs independent, full-canvas frames.
 ```
 
+Use `independentFrames: true` in either entry point to prepare frames for
+reordering. This also works with zero delay. In the full package, the default
+quality encoder supports `delta: true` in both compression modes. Do not combine
+it with `independentFrames: true`. An explicit `mode: "smallest"` requires
+the global quality encoder and WebAssembly or the experimental native addon.
+
 ### Edge runtimes
 
-Cloudflare Workers, Vercel Edge, and other runtimes that need a statically
-imported WebAssembly module:
+Use static imports for a runtime that requires a WebAssembly module at build time.
 
 ```ts
 import { encodeRgbaGifFrames, initializeWasmModule } from "wtfgif/encode";
@@ -291,8 +288,10 @@ await initializeWasmModule({ ...wasm, default: initWasm }, wasmModule);
 - Cloudflare Workers and Vercel Edge.
 - `wtfgif/global` also assigns the package to `window.wtfgif`.
 
-CI decodes every benchmark GIF with omggif, libvips, Chromium, Firefox, and
-WebKit, and requires the scalar and SIMD builds to produce identical bytes.
+CI checks the output with omggif, libvips, Chromium, Firefox, and WebKit.
+It also checks that scalar and SIMD builds give identical bytes on the test set.
+The Vite tests install the packed package and run both entry points in Chromium
+in development and production.
 
 ## Contributing
 

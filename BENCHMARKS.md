@@ -1,8 +1,6 @@
 # Benchmarks
 
-The default benchmark measures complete RGBA-to-GIF encoding across 10 real and
-synthetic workloads, then compares every encoder that runs in Node on encode
-time against file size:
+Run the Node.js benchmarks with the following command.
 
 ```bash
 npm run bench
@@ -10,98 +8,89 @@ npm run bench
 
 ## Representative corpus
 
-wtfgif's fastest and smallest modes are compared with a JavaScript baseline,
-image-q + omggif, and a native one, sharp (libvips with cgif and
-libimagequant) at its fastest setting. All receive the same RGBA pixels and must discover their own palettes, map
-every pixel, encode the same animation shape and delays, and return a complete
-GIF. No fixture supplies a known palette. wtfgif receives one independently
-allocated typed array per frame, matching the public API shape used by an app
-that stitches decoded images together. Those arrays are created before timing.
-The baselines receive contiguous RGBA. All use an alpha threshold of 179; sharp
-has no threshold option, so its adapter thresholds alpha inside the timed call.
-Every fixture encodes complete frames through the public `wtfgif/encode` entry
-point, the equivalent image-q + omggif pipeline, and sharp's `gif()` output.
+The test uses ten animations. It compares the two wtfgif modes with
+image-q plus omggif and with sharp. Each encoder must select its palette,
+map the pixels, and return a complete GIF. The validator checks the dimensions,
+frame count, delays, loop count, and binary transparency after encoding.
 
-Each sample runs in a fresh Node process. Package loading and each library's
-initialization happen before the clock; the first encode of user input is
-timed, and the receipt records the initialization time separately. sharp's
-initialization encodes one fixed 2×2 animation, so libvips' one-time saver and
-thread-pool setup is not charged to its first real encode. Initialization reserves a fixed 4 MiB input arena and
-runs fixed synthetic high-color, leading-opaque mixed-alpha, clear-canvas,
-normal-resolution Wu-planner, Cartesian-grid, and exact-palette inputs through
-the real encoder paths. These source-independent calls prepare
-JavaScript and Wasm code during app startup. They do not inspect, key, or retain
-the fixture, user pixels, palettes, or encoded results. wtfgif copies every
-fixture byte into its Wasm arena after the clock starts; the baselines likewise
-do all palette, mapping, and encoding work inside their timed calls. After
-initialization and input allocation, each process fills 64 MiB of unrelated
-memory and yields one zero-delay event-loop turn without touching the encoder
-or fixture. There are zero fixture-derived warmups and no prior encode results
-retained between processes. Encoder order alternates by fixture and process,
-and each worker loads only the implementation it is measuring. Validation and
-quality measurement are outside the clock. Results below are medians from 40
-processes per implementation on an Apple M3 Pro with Node.js 22.23.2.
+The test calls `wtfgif/encode` with a separate array for each RGBA frame.
+The other encoders receive contiguous RGBA data. The alpha threshold is 179.
+The sharp adapter applies this threshold inside the timed call.
+
+Each sample runs in a fresh Node.js process. The test changes the order of
+the encoders between samples. Each process loads and initializes one encoder.
+During initialization, sharp encodes a fixed 2×2 animation. This starts
+the libvips GIF writer and worker threads. wtfgif reserves a 4 MiB input buffer
+and encodes fixed test images. It uses no pixels from the test set for this step.
+
+After input allocation, the test fills 64 MiB of unrelated memory and yields
+for one event loop turn. The encode timer starts before wtfgif copies the
+input to WebAssembly. It stops when the encoder returns the GIF. The test
+records load and initialization time separately. Each median uses 40 fresh
+processes per configuration. The JSON file identifies the machine and runtime.
+
+The 3.4.0 tests keep each image's width and height for RGBQuant. Earlier tests
+put the pixels in one row. That changed how RGBQuant counted colors in each
+region. The tests also keep binary alpha for gifencoder and gif-encoder-2.
+Use the new results for comparisons with those encoders.
 
 <!-- benchmark:corpus-receipt:start -->
-The receipt records package version 3.3.0 at source commit
-`84eda6ffabdf6073ee01c938fedc499a34e3dcaa`. Its dirty flag is false. The
-benchmark command rebuilds both scalar and SIMD quality Wasm before bundling,
-so the timed artifact comes from that recorded source commit.
+The benchmark used package version 3.4.0 at commit
+`641e25d13fc0a5ad74b2600522ac50bb50f91419`.
+The benchmark command rebuilds both scalar and SIMD quality Wasm before bundling.
 
 | Fixture | Shape | wtfgif | image-q + omggif | sharp | vs image-q + omggif | vs sharp | Size vs image-q + omggif | Size vs sharp |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| MakeEmoji production sample | 128×128×8 | 0.663 ms | 153.548 ms | 23.405 ms | **231.67×** | **35.31×** | 1.90× | 0.99× |
-| Photographic animation | 128×96×8 | 0.447 ms | 75.954 ms | 13.124 ms | **169.86×** | **29.35×** | 1.52× | 1.35× |
-| Pixel art | 64×64×12 | 0.167 ms | 28.554 ms | 2.830 ms | **171.46×** | **16.99×** | 0.68× | 2.46× |
-| Smooth gradients | 128×128×8 | 0.665 ms | 135.406 ms | 37.771 ms | **203.68×** | **56.82×** | 1.70× | 0.60× |
-| Deterministic noise | 128×128×8 | 0.403 ms | 112.064 ms | 53.308 ms | **278.08×** | **132.28×** | 7.28× | 1.22× |
-| Transparent edges | 128×128×8 | 0.410 ms | 48.891 ms | 15.338 ms | **119.32×** | **37.43×** | 2.10× | 0.64× |
-| Disjoint frame palettes | 128×128×8 | 0.332 ms | 70.470 ms | 4.191 ms | **212.34×** | **12.63×** | 1.96× | 1.97× |
-| Nearly static animation | 128×128×12 | 0.240 ms | 87.123 ms | 4.835 ms | **363.71×** | **20.18×** | 0.37× | 2.41× |
-| Tiny animation | 16×16×6 | 0.096 ms | 57.029 ms | 6.333 ms | **593.28×** | **65.88×** | 1.16× | 0.41× |
-| One-megapixel animation | 512×512×4 | 2.933 ms | 586.129 ms | 147.898 ms | **199.82×** | **50.42×** | 22.42× | 1.71× |
+| MakeEmoji production sample | 128×128×8 | 0.705 ms | 208.824 ms | 23.925 ms | **296.15×** | **33.93×** | 1.95× | 0.99× |
+| Photographic animation | 128×96×8 | 0.445 ms | 70.094 ms | 13.125 ms | **157.52×** | **29.50×** | 1.52× | 1.35× |
+| Pixel art | 64×64×12 | 0.187 ms | 28.253 ms | 2.816 ms | **150.75×** | **15.02×** | 0.68× | 2.46× |
+| Smooth gradients | 128×128×8 | 0.666 ms | 252.640 ms | 37.895 ms | **379.55×** | **56.93×** | 1.00× | 0.60× |
+| Deterministic noise | 128×128×8 | 0.465 ms | 129.463 ms | 53.909 ms | **278.29×** | **115.88×** | 7.28× | 1.22× |
+| Transparent edges | 128×128×8 | 0.471 ms | 143.851 ms | 16.106 ms | **305.42×** | **34.20×** | 1.01× | 0.64× |
+| Disjoint frame palettes | 128×128×8 | 0.377 ms | 73.868 ms | 4.385 ms | **196.10×** | **11.64×** | 1.96× | 1.97× |
+| Nearly static animation | 128×128×12 | 0.254 ms | 94.069 ms | 5.340 ms | **369.90×** | **21.00×** | 0.37× | 2.41× |
+| Tiny animation | 16×16×6 | 0.128 ms | 57.778 ms | 6.484 ms | **451.47×** | **50.66×** | 1.16× | 0.41× |
+| One-megapixel animation | 512×512×4 | 2.899 ms | 2789.060 ms | 146.465 ms | **962.08×** | **50.52×** | 1.96× | 1.71× |
 
-Against image-q + omggif the observed range is 119.32×–593.28×, with a 230.18× geometric-mean
-speedup, and wtfgif's files are 0.37×–22.42× the size (1.99× geometric mean). Against
-sharp the range is 12.63×–132.28× (36.50× geometric mean), and wtfgif's files are
-0.41×–2.46× the size (1.18× geometric mean). This is the library's intended
-tradeoff: encode latency takes priority over compression ratio and palette
-quality.
+Against image-q + omggif the observed range is 150.75×–962.08×, with a 305.79× geometric-mean
+speedup, and wtfgif's files are 0.37×–7.28× the size (1.38× geometric mean). Against
+sharp the range is 11.64×–115.88× (34.09× geometric mean), and wtfgif's files are
+0.41×–2.46× the size (1.18× geometric mean).
 
 ### Smallest mode
 
 | Fixture | Smallest | Bytes | Size vs fastest | Time vs fastest | vs image-q + omggif | vs sharp | Size vs image-q + omggif | Size vs sharp |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| MakeEmoji production sample | 1.329 ms | 41,422 | 0.55× | 2.00× | **115.57×** | **17.62×** | 1.05× | 0.54× |
-| Photographic animation | 1.068 ms | 56,267 | 0.61× | 2.39× | **71.10×** | **12.29×** | 0.92× | 0.82× |
-| Pixel art | 0.252 ms | 1,263 | 0.41× | 1.52× | **113.12×** | **11.21×** | 0.28× | 1.00× |
-| Smooth gradients | 1.594 ms | 27,744 | 0.87× | 2.40× | **84.95×** | **23.70×** | 1.48× | 0.52× |
-| Deterministic noise | 1.175 ms | 126,386 | 0.84× | 2.92× | **95.34×** | **45.35×** | 6.15× | 1.03× |
-| Transparent edges | 0.743 ms | 14,265 | 0.95× | 1.81× | **65.80×** | **20.64×** | 1.99× | 0.60× |
-| Disjoint frame palettes | 0.937 ms | 17,449 | 0.51× | 2.82× | **75.24×** | **4.48×** | 1.00× | 1.00× |
-| Nearly static animation | 0.390 ms | 1,393 | 0.41× | 1.63× | **223.51×** | **12.40×** | 0.15× | 1.00× |
-| Tiny animation | 0.139 ms | 2,061 | 0.77× | 1.44× | **411.52×** | **45.70×** | 0.90× | 0.32× |
-| One-megapixel animation | 9.993 ms | 613,784 | 0.52× | 3.41× | **58.65×** | **14.80×** | 11.73× | 0.90× |
+| MakeEmoji production sample | 1.283 ms | 41,422 | 0.55× | 1.82× | **162.77×** | **18.65×** | 1.08× | 0.54× |
+| Photographic animation | 1.055 ms | 56,267 | 0.61× | 2.37× | **66.46×** | **12.44×** | 0.93× | 0.82× |
+| Pixel art | 0.233 ms | 1,263 | 0.41× | 1.24× | **121.18×** | **12.08×** | 0.28× | 1.00× |
+| Smooth gradients | 1.580 ms | 27,744 | 0.87× | 2.37× | **159.92×** | **23.99×** | 0.87× | 0.52× |
+| Deterministic noise | 1.181 ms | 126,386 | 0.84× | 2.54× | **109.62×** | **45.64×** | 6.15× | 1.03× |
+| Transparent edges | 0.793 ms | 14,265 | 0.95× | 1.68× | **181.42×** | **20.31×** | 0.96× | 0.60× |
+| Disjoint frame palettes | 0.930 ms | 17,449 | 0.51× | 2.47× | **79.42×** | **4.72×** | 1.00× | 1.00× |
+| Nearly static animation | 0.434 ms | 1,393 | 0.41× | 1.71× | **216.91×** | **12.31×** | 0.15× | 1.00× |
+| Tiny animation | 0.122 ms | 2,061 | 0.77× | 0.96× | **472.14×** | **52.98×** | 0.90× | 0.32× |
+| One-megapixel animation | 9.912 ms | 613,784 | 0.52× | 3.42× | **281.39×** | **14.78×** | 1.02× | 0.90× |
 
-The smallest mode decodes to the same pixels as the fastest mode; it also codes
+The smallest mode gives the same pixels as the fastest mode. It also codes
 each image with full-dictionary LZW and keeps the shorter stream, so it is
 never larger. Its files are 0.41×–0.95× the fastest mode's (0.62× geometric
-mean) at 1.44×–3.41× its time (2.15×).
+mean) at 0.96×–3.42× its time (1.94×).
 
 ### Quality
 
 | Fixture | wtfgif PSNR | image-q + omggif PSNR | sharp PSNR | wtfgif SSIM | image-q + omggif SSIM | sharp SSIM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| MakeEmoji production sample | 34.12 dB | 31.84 dB | 40.80 dB | 0.9841 | 0.9858 | 0.9972 |
-| Photographic animation | 38.21 dB | 38.64 dB | 49.70 dB | 0.9781 | 0.9905 | 0.9985 |
+| MakeEmoji production sample | 34.12 dB | 31.47 dB | 40.80 dB | 0.9841 | 0.9844 | 0.9972 |
+| Photographic animation | 38.21 dB | 38.48 dB | 49.70 dB | 0.9781 | 0.9895 | 0.9985 |
 | Pixel art | lossless | lossless | 55.28 dB | 1.0000 | 1.0000 | 1.0000 |
-| Smooth gradients | 27.79 dB | 10.79 dB | 35.14 dB | 0.7424 | 0.8188 | 0.9141 |
+| Smooth gradients | 27.79 dB | 12.60 dB | 35.14 dB | 0.7424 | 0.8828 | 0.9141 |
 | Deterministic noise | 26.31 dB | 10.34 dB | 25.74 dB | 0.9854 | 0.8395 | 0.9898 |
-| Transparent edges | 36.70 dB | 8.92 dB | 37.93 dB | 0.9965 | 0.8654 | 0.9974 |
+| Transparent edges | 36.70 dB | 31.06 dB | 37.93 dB | 0.9965 | 0.9962 | 0.9974 |
 | Disjoint frame palettes | lossless | lossless | 51.12 dB | 1.0000 | 1.0000 | 0.9986 |
 | Nearly static animation | lossless | lossless | 50.49 dB | 1.0000 | 1.0000 | 0.9990 |
 | Tiny animation | 28.43 dB | 22.24 dB | 50.12 dB | 0.9767 | 0.9843 | 0.9998 |
-| One-megapixel animation | 28.82 dB | 7.94 dB | 33.52 dB | 0.9704 | 0.3064 | 0.9898 |
+| One-megapixel animation | 28.82 dB | 27.53 dB | 33.52 dB | 0.9704 | 0.9797 | 0.9898 |
 
 sharp measures higher RGB PSNR than wtfgif on 6 of the 10 workloads. It can
 choose a separate palette for each frame, while wtfgif builds one palette for
@@ -109,12 +98,12 @@ the whole animation. wtfgif keeps every source-opaque color exactly when the
 animation fits in one palette ("lossless" above).
 
 These results describe the 10 committed fixtures on the recorded Apple M3 Pro
-and Node.js v22.23.2 runtime. They do not claim codec-only performance, equal
+and Node.js v22.23.4 runtime. They do not claim codec-only performance, equal
 output size, or unmeasured hardware and runtimes.
 
 Every category exceeds 100× over image-q + omggif on its first real encode after
-initialization. The transparent edges fixture has the narrowest margin at 119.32×, followed by
-photographic animation at 169.86×. No result depends on a known palette, source cache,
+initialization. The pixel art fixture has the narrowest margin at 150.75×, followed by
+photographic animation at 157.52×. No result depends on a known palette, source cache,
 previous result, or reduced-quality mode.
 
 ![wtfgif speedup across the arbitrary-RGBA corpus](docs/corpus-speedup.svg)
@@ -123,14 +112,14 @@ The chart comes from the same receipt as the tables. Run `npm run bench:charts`
 to generate it. Bar length is speedup on a logarithmic axis. The labels give all
 three median encode times, wtfgif's output size relative to each baseline, and
 source-relative RGB quality for every encoder. "Lossless" means every
-source-opaque RGB pixel survived palette mapping exactly. Shape, frame timing,
-and binary alpha must be exact on every fixture regardless of that RGB label.
+source-opaque RGB pixel survived palette mapping exactly. All outputs must have
+the specified dimensions, delays, loop count, and binary alpha.
 
 The JavaScript baseline uses image-q `rgbquant` palette generation and
 nearest-color mapping followed by omggif LZW. The native baseline is sharp
 0.35.5 with libvips 8.18.7 at `gif({ effort: 1, dither: 0 })`, its
 fastest setting, without dithering to match wtfgif. sharp receives RGBA with
-alpha already thresholded, because it has no threshold option; that pass is
+alpha already thresholded. The adapter applies the threshold
 inside its timed call. Each sharp process first encodes a fixed 2×2 animation
 so that libvips' one-time saver and thread-pool setup stays outside the clock,
 as wtfgif's initialization does. In the main table wtfgif runs its fastest
@@ -139,13 +128,13 @@ frames. The default smallest mode, in its own table, adds full-dictionary
 LZW. The algorithms can select
 different indexed pixels, so the receipt reports output bytes, opaque-source
 RGB PSNR, and per-frame SSIM after binary alpha compositing against black.
-Every output is decoded and checked for shape, frame count, delays, and exact
-binary alpha before it is accepted.
+The validator checks the frame count and playback settings after encoding.
 
-[`benchmarks/corpus.json`](benchmarks/corpus.json) records all raw samples,
-medians, p95 values, initialization medians, output hashes, quality values,
-fixture hashes and provenance, package-lock hash, commit, dirty state, and
-runtime environment. The corpus covers real small images, photographic content,
+[`benchmarks/corpus.json`](benchmarks/corpus.json) records initialization and
+encode times in process order. For each process, we add package loading and
+initialization to the first encode time. We then take the median of those sums.
+The totals exclude process launch, input preparation, and cache eviction.
+The corpus covers real small images, photographic content,
 flat pixel art, gradients, noise, transparency, disjoint frame palettes, similar
 adjacent frames, tiny animations, and a one-megapixel workload. Add the
 optional three-megapixel fixture with `npm run bench:corpus:stress`.
@@ -158,33 +147,33 @@ npm run bench:pareto
 ```
 
 <!-- benchmark:pareto-receipt:start -->
-The receipt records wtfgif 3.3.0 at clean commit
-`c23a05d50a44c4c80affb1fb10afa03b2fd35d82` and uses the corpus timing boundary above: one
+The receipt records wtfgif 3.4.0 at clean commit
+`641e25d13fc0a5ad74b2600522ac50bb50f91419` and uses the corpus timing boundary above: one
 first encode of the MakeEmoji production sample (128×128×8) per fresh Node process,
 40 processes per configuration.
 
 | Configuration | Median | Bytes | PSNR | SSIM | Alpha match | Frontier |
 | --- | ---: | ---: | ---: | ---: | ---: | :---: |
-| **wtfgif fastest** | 0.708 ms | 74,914 | 34.12 dB | 0.9841 | 100% | yes |
-| **wtfgif smallest** | 1.394 ms | 41,422 | 34.12 dB | 0.9841 | 100% | yes |
-| sharp effort 1 | 24.415 ms | 76,024 | 40.80 dB | 0.9972 | 100% |  |
-| sharp effort 4 | 35.539 ms | 76,091 | 41.25 dB | 0.9975 | 100% |  |
-| magick-wasm | 42.969 ms | 67,490 | 40.18 dB | 0.9954 | 100% |  |
-| gif-encoder-2 | 62.297 ms | 75,939 | 31.48 dB | 0.7770 | 81.52% |  |
-| gifencoder | 62.922 ms | 75,939 | 31.48 dB | 0.7770 | 81.52% |  |
-| ffmpeg.wasm | 65.192 ms | 54,906 | 32.13 dB | 0.8186 | 85.88% |  |
-| wasm-vips effort 1 | 76.874 ms | 76,103 | 40.83 dB | 0.9972 | 100% |  |
-| sharp effort 7 | 142.832 ms | 75,339 | 41.80 dB | 0.9976 | 100% |  |
-| sharp defaults | 155.725 ms | 75,642 | 41.79 dB | 0.9976 | 100% |  |
-| gifski-wasm | 172.384 ms | 77,104 | 40.40 dB | 0.9979 | 100% |  |
-| **image-q + omggif** | 173.327 ms | 39,350 | 31.84 dB | 0.9858 | 100% | yes |
-| modern-gif | 190.162 ms | 43,114 | 32.65 dB | 0.9898 | 100% |  |
-| **gifenc** | 193.952 ms | 39,101 | 34.54 dB | 0.9832 | 100% | yes |
-| sharp effort 10 | 255.780 ms | 75,247 | 41.81 dB | 0.9976 | 100% |  |
+| **wtfgif fastest** | 0.661 ms | 74,914 | 34.12 dB | 0.9841 | 100% | yes |
+| **wtfgif smallest** | 1.283 ms | 41,422 | 34.12 dB | 0.9841 | 100% | yes |
+| sharp effort 1 | 23.694 ms | 76,024 | 40.80 dB | 0.9972 | 100% |  |
+| sharp effort 4 | 35.907 ms | 76,091 | 41.25 dB | 0.9975 | 100% |  |
+| magick-wasm | 37.809 ms | 67,490 | 40.18 dB | 0.9954 | 100% |  |
+| gifencoder | 53.653 ms | 75,939 | 31.48 dB | 0.9827 | 99.77% |  |
+| gif-encoder-2 | 54.956 ms | 75,939 | 31.48 dB | 0.9827 | 99.77% |  |
+| ffmpeg.wasm | 61.064 ms | 54,906 | 32.13 dB | 0.8186 | 85.88% |  |
+| wasm-vips effort 1 | 62.093 ms | 76,103 | 40.83 dB | 0.9972 | 100% |  |
+| sharp effort 7 | 137.897 ms | 75,339 | 41.80 dB | 0.9976 | 100% |  |
+| sharp defaults | 151.039 ms | 75,642 | 41.79 dB | 0.9976 | 100% |  |
+| modern-gif | 157.002 ms | 43,114 | 32.65 dB | 0.9898 | 100% |  |
+| gifski-wasm | 157.879 ms | 77,123 | 40.40 dB | 0.9979 | 100% |  |
+| **gifenc** | 176.280 ms | 39,101 | 34.54 dB | 0.9832 | 100% | yes |
+| **image-q + omggif** | 201.190 ms | 38,339 | 31.47 dB | 0.9844 | 100% | yes |
+| sharp effort 10 | 257.218 ms | 75,247 | 41.81 dB | 0.9976 | 100% |  |
 
-- **wtfgif fastest**: global quality quantization, run-aware LZW, and changed-rectangle frames through the wtfgif/encode entry point.
-- **wtfgif smallest**: wtfgif/encode with mode: "smallest": full-dictionary LZW where it is shorter than the run-aware stream.
-- **image-q + omggif**: global image-q rgbquant palette, nearest mapping, and omggif LZW.
+- **wtfgif fastest**: wtfgif/encode with mode: "fastest": global quality quantization, run-aware LZW, and changed-rectangle frames.
+- **wtfgif smallest**: wtfgif/encode with mode: "smallest", the default: full-dictionary LZW where it is shorter than the run-aware stream.
+- **image-q + omggif**: image-q RGBQuant global palette over thresholded frames, nearest mapping, and omggif LZW.
 - **gifenc**: global gifenc rgb565 quantize over opaque pixels, applyPalette per frame, gifenc LZW.
 - **modern-gif**: modern-gif Encoder with 255 colors on the main thread, alpha thresholded first.
 - **sharp effort 1**: sharp (libvips + cgif + libimagequant) gif({ effort: 1, dither: 0 }), alpha thresholded first.
@@ -192,9 +181,9 @@ first encode of the MakeEmoji production sample (128×128×8) per fresh Node pro
 - **sharp effort 7**: sharp (libvips + cgif + libimagequant) gif({ effort: 7, dither: 0 }), alpha thresholded first.
 - **sharp effort 10**: sharp (libvips + cgif + libimagequant) gif({ effort: 10, dither: 0 }), alpha thresholded first.
 - **sharp defaults**: sharp gif() defaults (effort 7, dither 1.0), alpha thresholded first.
-- **gif-encoder-2**: gif-encoder-2 defaults (NeuQuant), transparent pixels as a color key.
-- **gifencoder**: gifencoder defaults (NeuQuant), transparent pixels as a color key.
-- **gifski-wasm**: gifski-wasm defaults (quality 90), alpha thresholded first.
+- **gif-encoder-2**: gif-encoder-2 defaults (NeuQuant), binary alpha with a transparent color key.
+- **gifencoder**: gifencoder defaults (NeuQuant), binary alpha with a transparent color key.
+- **gifski-wasm**: gifski-wasm defaults, alpha thresholded first.
 - **wasm-vips effort 1**: wasm-vips (libvips + cgif + libimagequant in Wasm) gifsave effort 1, dither 0, alpha thresholded first.
 - **magick-wasm**: @imagemagick/magick-wasm GIF defaults with restore-to-background disposal, alpha thresholded first.
 - **ffmpeg.wasm**: @ffmpeg/core palettegen + paletteuse (one palette, default dithering), alpha thresholded first.
@@ -202,16 +191,52 @@ first encode of the MakeEmoji production sample (128×128×8) per fresh Node pro
 A configuration is on the frontier when no other is at least as fast and at
 least as small, and strictly better in one of them. Libraries without an
 alpha-threshold option receive alpha already thresholded inside their timed
-call, and gif-encoder-2 and gifencoder, which cannot store alpha, mark
-transparent pixels with a color key. Each Wasm library encodes a fixed 2×2
-animation during initialization, as wtfgif and sharp do. The PSNR here counts
+call. For gif-encoder-2 and gifencoder, we set a color key and keep the binary alpha.
+The external Wasm libraries and sharp encode a fixed 2×2 animation during initialization.
+wtfgif uses its standard initialization. The PSNR here counts
 a pixel decoded transparent where the source is opaque as black.
 gif.js and gif.js.optimized render in browser Web Workers and do not run in Node. FFmpeg (GPL-2.0) and gifski (AGPL-3.0) are
-development dependencies of this benchmark only; the published package does
+development dependencies of this benchmark only. The published package does
 not include or link them.
 Run `npm run bench:pareto` to measure it and `npm run bench:charts` to render
 [`docs/encoder-pareto.svg`](docs/encoder-pareto.svg).
 <!-- benchmark:pareto-receipt:end -->
+
+## Startup in 3.4.0
+
+This separate test compares the published 3.3.1 package with the 3.4.0 build
+at `641e25d`. It uses `wtfgif/encode` on an Apple M3 Pro with Node.js 22.23.4.
+It encodes the eight 128×128 MakeEmoji frames. The test alternates the order
+of the versions for 41 pairs in each mode.
+
+Each process prepares eight frame arrays before loading the package.
+The first timer measures the import and `initializeWasmGlobally()`.
+The process then fills 64 MiB and yields once. The second timer measures
+the first encode. The total is the median of the two times added in each
+process. It excludes process launch, input preparation, and the pause.
+
+| Mode | Version | Load and initialize | First encode | Total | GIF bytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Default | 3.3.1 | 36.643 ms | 1.330 ms | 38.016 ms | 41,422 |
+| Default | 3.4.0 | 26.702 ms | 1.310 ms | 28.032 ms | 41,422 |
+| Fastest | 3.3.1 | 36.552 ms | 0.668 ms | 37.332 ms | 74,914 |
+| Fastest | 3.4.0 | 26.170 ms | 0.732 ms | 26.807 ms | 74,914 |
+
+Most of the reduction came from initialization. The median encode time
+in fastest mode increased by 0.064 ms in this test. The median difference
+within pairs was 0.010 ms. Both modes produced the same bytes as their
+3.3.1 equivalents. See [the raw samples](benchmarks/startup.json).
+
+A second test starts encoding immediately after initialization. It includes
+the time to read the input. Run it with the following command.
+
+```bash
+BENCH_PHASES=1 BENCH_ITERATIONS=21 npm run bench:rgba:cold:encode
+```
+
+In fastest mode the median was 27.042 ms inside the worker and 61.167 ms
+including process launch. The image-q plus omggif results were 252.777 ms
+and 291.745 ms respectively. This test uses one contiguous input buffer.
 
 ## Optimization profile (historical diagnostic receipt)
 
@@ -226,8 +251,8 @@ the clock starts.
 | MakeEmoji production sample | 0.003 ms | 0.015 ms | 0.332 ms | 0.024 ms | 0.376 ms |
 | Photographic animation | 0.003 ms | 0.012 ms | 0.168 ms | 0.022 ms | 0.207 ms |
 
-Wasm therefore accounted for about 88% of that MakeEmoji boundary. A newer
-4,000-repeat sampling run on the current candidate resolved native Wasm
+Wasm therefore accounted for about 88% of that MakeEmoji boundary. A historical
+4,000-repeat sampling run on that candidate resolved native Wasm
 symbols without changing the public timing boundary: about 42% of samples were
 in quality-histogram construction, 22% in nearest-palette search, 20% in
 literal-LZW mapping and emission, and 16% elsewhere. These percentages guide
@@ -235,7 +260,7 @@ future work; the corpus table above is the authoritative latency receipt.
 
 ## Mixed-alpha and Wu initialization A/B
 
-The current initialization now enters two additional real encoder call graphs
+This earlier experiment added two additional real encoder call graphs
 with fixed synthetic pixels: one begins opaque and contains sparse transparent
 pixels, while the other occupies 2,560 coarse cells with unequal counts so it
 reaches the normal-resolution Wu planner. These calls happen during explicit
@@ -433,23 +458,20 @@ are in
 ```bash
 npm run test:conformance:independent
 npm run test:conformance:browsers
+npm run test:bundled-browser
 npm run fuzz:smoke
 ```
 
-The independent conformance check encodes every corpus fixture with scalar and
-SIMD Wasm, requires byte-for-byte agreement between them, and validates the
-results through both omggif and Sharp/libvips. The browser check compares the
-first rendered frame from Chromium, Firefox, and WebKit with the independent
-decoder pixels. Engines that expose WebCodecs' `ImageDecoder` (Chromium)
-also render and compare every composited frame, which covers frames that
-store only a changed rectangle. Property tests cover 200 deterministic
-arbitrary indexed and RGBA animations. Bounded libFuzzer targets exercise malformed decoding and
-encode-then-decode round trips; the local smoke check runs 500 cases per target.
+The independent tests compare the scalar and SIMD output bytes for each
+animation. They decode the results with omggif and Sharp/libvips. Chromium,
+Firefox, and WebKit display the first frame. Engines with WebCodecs
+`ImageDecoder` also decode every frame. In this run, Chromium and Firefox
+supported this check. The Vite test runs both package entry points in
+Chromium in development and production.
 
-CI is configured for Node 20 and 22 on Linux, Node 22 on macOS and Windows, all
-three browser engines on Linux, and weekly 10,000-case fuzz runs. These checks
-support file validity and rendering compatibility; they do not make the two
-quantizers pixel-identical.
+The property tests generate 200 indexed and RGBA animations. Local fuzz tests
+run 500 cases per target. CI tests Node.js 20 and 22 on Linux and Node.js 22
+on macOS and Windows. The weekly fuzz test runs each target for 15 minutes.
 
 ## Browser encoder race
 
@@ -470,14 +492,11 @@ independent frame arrays, fills 64 MiB of unrelated memory, and waits one
 `requestAnimationFrame` without touching encoder code or fixture pixels. It
 then copies the frames into Wasm and performs all palette, mapping, compression,
 and assembly work after the clock starts. There are no fixture-derived warmups,
-image-derived retained state, or results reused between samples. The six
-encoders run in a rotating order to reduce thermal and ordering bias. Results
-below are medians from 15 processes per encoder on an Apple M3 Pro in Google
-Chrome 151.0.7922.77.
+image-derived retained state, or results reused between samples. The test rotates the
+order of the seven configurations. It runs 15 processes per configuration.
 
 <!-- benchmark:browser-receipt:start -->
-This is public-API time-to-result. It is not a codec-kernel
-microbenchmark or an equal-file-size comparison. The gif.js and
+The timer measures the public API call until the GIF is ready. The gif.js and
 gif.js.optimized APIs create workers when `render()` begins, so worker creation
 is inside their timed jobs. The README chart uses bar length for median encode
 time. It marks 100× wtfgif latency with a dashed reference line. It also gives
@@ -485,33 +504,34 @@ each encoder's emitted GIF size, relative slowdown, PSNR, and alpha agreement.
 
 | Implementation | Version | Median | Slower than wtfgif fastest | Bytes | PSNR | Alpha match |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **wtfgif fastest** | 3.3.0 | **0.685 ms** | — | 74,914 | 34.12 dB | 100% |
-| **wtfgif smallest** | 3.3.0 | **1.295 ms** | — | 41,422 | 34.12 dB | 100% |
-| gif.js | 0.2.0 | 90.115 ms | **131.55×** | 80,869 | 33.08 dB | 99.78% |
-| gif.js.optimized | 1.0.1 | 101.710 ms | **148.48×** | 80,304 | 32.20 dB | 99.76% |
-| image-q + omggif | 2.1.2 + 1.0.10 | 116.445 ms | **169.99×** | 39,350 | 31.84 dB | 100% |
-| modern-gif | 2.1.0 | 124.815 ms | **182.21×** | 43,114 | 32.65 dB | 100% |
-| gifenc | 1.0.3 | 135.910 ms | **198.41×** | 39,101 | 34.54 dB | 100% |
+| **wtfgif fastest** | 3.4.0 | **0.705 ms** | — | 74,914 | 34.12 dB | 100% |
+| **wtfgif smallest** | 3.4.0 | **1.245 ms** | — | 41,422 | 34.12 dB | 100% |
+| gif.js | 0.2.0 | 85.915 ms | **121.87×** | 80,869 | 33.08 dB | 99.78% |
+| gif.js.optimized | 1.0.1 | 99.085 ms | **140.55×** | 80,304 | 32.20 dB | 99.76% |
+| modern-gif | 2.1.0 | 121.475 ms | **172.30×** | 43,114 | 32.65 dB | 100% |
+| gifenc | 1.0.3 | 133.860 ms | **189.87×** | 39,101 | 34.54 dB | 100% |
+| image-q + omggif | 2.1.2 + 1.0.10 | 158.600 ms | **224.96×** | 38,339 | 31.47 dB | 100% |
 
-The browser receipt records wtfgif 3.3.0 at clean commit
-`960d7e72561646cddd62e1d52d0d608f413a5da1`, together with the package-lock
-hash and complete runtime environment. wtfgif's median is 0.685 ms.
+The test used Google Chrome 159.0.8154.108 on an Apple M3 Pro.
+The browser receipt records wtfgif 3.4.0 at clean commit
+`641e25d13fc0a5ad74b2600522ac50bb50f91419`, together with the package-lock
+hash and complete runtime environment. wtfgif's median is 0.705 ms.
 
 Every output must parse as an 8-frame 128×128 animation with exact 100 ms
-delays before its sample is accepted. The validator composites all frames,
+delays and an infinite loop. The validator composites all frames,
 measures RGB PSNR on source-opaque pixels, and measures binary alpha agreement
 over every pixel. Raw timings and interquartile values are committed in
 [`benchmarks/encoder-race.json`](benchmarks/encoder-race.json). The README chart
 comes from that receipt through `scripts/bench/render-encoder-race-chart.mjs`.
 <!-- benchmark:browser-receipt:end -->
 
-Regenerate both committed SVG charts from their receipts with:
+Use the following command to update all three charts.
 
 ```bash
 npm run bench:charts
 ```
 
-The adapters use each package's highest-color normal path:
+Each adapter uses the following settings.
 
 - wtfgif, modern-gif, gifenc, and image-q + omggif build one adaptive palette
   across all eight frames. gifenc uses its higher-quality RGB565 mode.
@@ -520,8 +540,8 @@ The adapters use each package's highest-color normal path:
   spawns workers from `render()`, so worker creation is part of their timed job.
 - GIF has one-bit transparency. wtfgif, gifenc, modern-gif, and the omggif
   pipeline apply the same threshold exactly. gif.js and gif.js.optimized only
-  expose color-key transparency; the adapter supplies a reserved key, and the
-  measured 99.78%/99.76% alpha agreement records the resulting collisions.
+  expose color key transparency. The test uses a reserved color and measures
+  the resulting alpha errors.
 - gifenc and modern-gif ignore typed-array byte offsets internally. The adapter
   therefore copies each contiguous fixture frame into its own correctly sized
   view inside the timed boundary. This preserves correct pixels instead of

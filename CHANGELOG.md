@@ -2,6 +2,31 @@
 
 All notable changes to wtfgif are documented here.
 
+## 3.4.0 - 2026-12-20
+
+- Reduce startup time. The encoder now copies repeated pixel patterns during
+  initialization. It also writes all 12 frames of the large test animation.
+  On MakeEmoji, the median time from package load to the first GIF fell from
+  38.0 to 28.0 ms in the default mode. In fastest mode it fell from 37.3 to
+  26.8 ms. See [the paired test](BENCHMARKS.md#startup-in-340) for the separate
+  encode times and raw samples.
+- Keep prepared frames valid when WebAssembly memory grows. Fix sequential
+  playback, transparent palette entries, and the order of interlaced rows.
+  Apply the cache limit before storing frames. Read ANIMEXTS1.0 loop counts
+  in JavaScript.
+- Fix transparent pixels that left trails or hid moving objects. Both entry
+  points now accept `independentFrames: true`. You can reverse independent
+  frames or play them forward and backward even when they have zero delay.
+- Support `delta: true` with the default quality encoder in both modes.
+  Use `null` or omit `loop` to play once. The encoder rejects negative counts.
+- Fix recursion when the experimental native addon returns a GIF. Rebuild
+  the addon to use the new quality encoder arguments.
+- Load WebAssembly in Vite development and production builds. Include type
+  declarations for static WebAssembly imports in edge runtimes.
+- Correct the image-q frame dimensions, transparency in two NeuQuant tests,
+  and the repeat count in the gifski test. Record each process's startup time.
+  Check repeat counts as well as frames and delays. Refresh the benchmarks.
+
 ## 3.3.1 - 2026-10-06
 
 - `encodeRgbaGifFrames()` now defaults to `mode: "smallest"` in both entry
