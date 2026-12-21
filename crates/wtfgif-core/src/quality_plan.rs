@@ -283,52 +283,26 @@ pub(crate) fn build_quality_flat_grid_plan(
 }
 
 pub(crate) fn finish_quality_exact_indexed(
-    rgba_stream: &[u8],
-    alpha_threshold: u8,
     has_transparent_pixels: bool,
     mut palette: Vec<u32>,
     table: ColorIndexTable,
     mut indexed: Vec<u8>,
 ) -> (Vec<u32>, Vec<u8>, Option<u8>) {
+    recycle_quality_color_index_table(table);
     let transparent_index = if has_transparent_pixels {
-        let index = palette.len() as u8;
+        let transparent = palette.len() as u8;
         palette.push(0);
-        Some(index)
-    } else {
-        None
-    };
-    let pixel_count = rgba_stream.len() / 4;
-    if indexed.len() == pixel_count {
-        if let Some(transparent_index) = transparent_index {
+        if transparent != u8::MAX {
             for index in &mut indexed {
                 if *index == u8::MAX {
-                    *index = transparent_index;
+                    *index = transparent;
                 }
             }
         }
-        recycle_quality_color_index_table(table);
-        return (palette, indexed, transparent_index);
-    }
-    recycle_quantized_indexed(indexed);
-    let mut indexed = take_quantized_indexed(pixel_count);
-    let rgba_pointer = rgba_stream.as_ptr();
-    for (pixel_index, index) in indexed.iter_mut().enumerate() {
-        let packed = u32::from_le(unsafe {
-            std::ptr::read_unaligned(rgba_pointer.add(pixel_index * 4).cast())
-        });
-        *index = if ((packed >> 24) as u8) < alpha_threshold {
-            transparent_index.unwrap_or(0)
-        } else {
-            table
-                .get(rgb_key(
-                    packed as u8,
-                    (packed >> 8) as u8,
-                    (packed >> 16) as u8,
-                ))
-                .unwrap_or(0)
-        };
-    }
-    recycle_quality_color_index_table(table);
+        Some(transparent)
+    } else {
+        None
+    };
     (palette, indexed, transparent_index)
 }
 

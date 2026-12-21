@@ -12,7 +12,22 @@ pub(crate) struct ColorIndexTable {
 
 pub(crate) const COLOR_INDEX_EMPTY: u32 = 0x00ff_01fe;
 
+// Large exact images use a sparse table. Each entry holds the full color
+// and its palette index. Smaller images use the original compact table.
+pub(crate) const LARGE_COLOR_INDEX_CAP: usize = 1 << 13;
+
 impl ColorIndexTable {
+    #[inline(always)]
+    fn first_slot(&self, key: u32) -> usize {
+        let hash = key.wrapping_mul(2_654_435_761);
+        if self.mask == LARGE_COLOR_INDEX_CAP - 1 {
+            // The high bits include all three color channels.
+            (hash >> (u32::BITS - LARGE_COLOR_INDEX_CAP.ilog2())) as usize
+        } else {
+            hash as usize & self.mask
+        }
+    }
+
     pub(crate) const fn empty() -> Self {
         Self {
             entries: Vec::new(),
@@ -34,11 +49,8 @@ impl ColorIndexTable {
 
     pub(crate) fn reset(&mut self, capacity: usize) {
         debug_assert!(capacity.is_power_of_two());
-        if self.entries.len() != capacity {
-            self.entries.resize(capacity, COLOR_INDEX_EMPTY);
-        } else {
-            self.entries.fill(COLOR_INDEX_EMPTY);
-        }
+        self.entries.clear();
+        self.entries.resize(capacity, COLOR_INDEX_EMPTY);
         self.mask = capacity - 1;
         self.has_sentinel = false;
     }
@@ -49,7 +61,7 @@ impl ColorIndexTable {
             return self.has_sentinel.then_some(self.sentinel_index);
         }
         let mask = self.mask;
-        let mut slot = (key as usize).wrapping_mul(2_654_435_761) & mask;
+        let mut slot = self.first_slot(key);
         loop {
             let entry = unsafe { *self.entries.get_unchecked(slot) };
             let stored = entry & 0x00ff_ffff;
@@ -73,7 +85,7 @@ impl ColorIndexTable {
             return;
         }
         let mask = self.mask;
-        let mut slot = (key as usize).wrapping_mul(2_654_435_761) & mask;
+        let mut slot = self.first_slot(key);
         loop {
             let entry = unsafe { *self.entries.get_unchecked(slot) };
             let stored = entry & 0x00ff_ffff;

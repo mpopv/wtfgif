@@ -1681,13 +1681,68 @@ fn opaque_quality_histogram_fast_scan_matches_alpha_checked_scan() {
         }
     }
 
-    let materialize = |result| match result {
-        QualityIndexResult::Exact(indexed) => indexed,
-        QualityIndexResult::Quantized(plan) => plan.into_indexed(&rgba, 179),
+    let materialize = |opaque| {
+        quantize_large_u32::<4>(&rgba, 179, opaque, take_quality_palette(256))
+            .into_indexed(&rgba, 179)
     };
-    let fast = materialize(index_rgba_frames_quality_u32::<4>(&rgba, 179, true));
-    let checked = materialize(index_rgba_frames_quality_u32::<4>(&rgba, 179, false));
+    let fast = materialize(true);
+    let checked = materialize(false);
     assert_eq!(fast, checked);
+}
+
+#[test]
+fn color_index_reset_clears_all_keys_when_table_size_changes() {
+    let mut table = ColorIndexTable::new(COLOR_INDEX_CAP);
+    for capacity in [
+        LARGE_COLOR_INDEX_CAP,
+        COLOR_INDEX_CAP,
+        LARGE_COLOR_INDEX_CAP,
+    ] {
+        for key in [0, 1, COLOR_INDEX_EMPTY, 0x00ff_ffff] {
+            table.insert_if_absent(key, 255);
+            assert_eq!(table.get(key), Some(255));
+        }
+        table.reset(capacity);
+        for key in [0, 1, COLOR_INDEX_EMPTY, 0x00ff_ffff] {
+            assert_eq!(table.get(key), None);
+        }
+    }
+}
+
+#[test]
+fn large_exact_palette_preserves_rgb_order_and_transparency_at_the_limit() {
+    let mut rgba = Vec::new();
+    for value in 0..=255u8 {
+        rgba.extend_from_slice(&[value, 1, 255, 179]);
+    }
+    // The last opaque color has the same packed key as COLOR_INDEX_EMPTY.
+    rgba[255 * 4..].copy_from_slice(&[254, 1, 255, 255]);
+    rgba[254 * 4 + 3] = 178;
+    let expected = index_rgba_frames_quality_low_res_exact::<false>(&rgba, 179, 0);
+    let actual = index_rgba_frames_quality_high_res(&rgba, 179);
+    let (QualityIndexResult::Exact(expected), QualityIndexResult::Exact(actual)) =
+        (expected, actual)
+    else {
+        panic!("255 colors and one transparent entry fit in the palette");
+    };
+    assert_eq!(actual, expected);
+    assert_eq!(actual.2, Some(255));
+    assert_eq!(&actual.1[254..], &[255, 254]);
+
+    rgba.extend_from_slice(&[255, 1, 255, 255]);
+    assert!(matches!(
+        index_rgba_frames_quality_high_res(&rgba, 179),
+        QualityIndexResult::Quantized(_)
+    ));
+    assert!(matches!(
+        index_rgba_frames_quality_high_res(&rgba, 0),
+        QualityIndexResult::Exact((_, _, None))
+    ));
+    rgba.extend_from_slice(&[5, 4, 3, 255]);
+    assert!(matches!(
+        index_rgba_frames_quality_high_res(&rgba, 0),
+        QualityIndexResult::Quantized(_)
+    ));
 }
 
 #[test]

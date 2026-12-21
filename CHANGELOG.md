@@ -15,6 +15,9 @@ All notable changes to wtfgif are documented here.
   runs together. Write four palette indices at a time in the SIMD encoder.
 - Use one multiplication to combine the top four bits of each RGB channel
   into a histogram index. This keeps the same palette colors.
+- For inputs with more than one million pixels, use a larger table to find
+  exact colors. This table uses 30 KiB of extra memory. Convert each new
+  color to RGB once. Skip the histogram if all colors fit in the palette.
 - Crop transparent margins in both compression modes. Restore the previous
   canvas after a temporary overlay when the animation returns to the same image.
 - Skip comparisons after the previous image clears all visible pixels.

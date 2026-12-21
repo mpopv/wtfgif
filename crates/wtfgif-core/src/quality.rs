@@ -98,14 +98,7 @@ pub(crate) fn index_rgba_frames_quality_result(
     if pixel_count <= QUALITY_LOW_RES_PIXEL_LIMIT {
         return index_rgba_frames_quality_low_res(rgba_stream, alpha_threshold);
     }
-    // Inputs that fit the u32 histogram use an adaptive opaque probe inside
-    // the histogram pass, avoiding a separate full alpha scan for the common
-    // all-255 case. The wide u64 path retains the cheap SIMD preflight because
-    // it already processes the stream in separate bounded chunks.
-    let all_opaque = alpha_threshold == 0
-        || (pixel_count > QUALITY_U32_PIXEL_LIMIT
-            && !rgba_stream_has_transparent_pixels(rgba_stream, alpha_threshold));
-    index_rgba_frames_quality_high_res(rgba_stream, alpha_threshold, all_opaque)
+    index_rgba_frames_quality_high_res(rgba_stream, alpha_threshold)
 }
 
 pub(crate) fn index_rgba_frames_quality_low_res(
@@ -565,8 +558,6 @@ pub(crate) fn index_rgba_frames_quality_low_res_exact<const COALESCE_RUNS: bool>
         ))
     } else {
         QualityIndexResult::Exact(finish_quality_exact_indexed(
-            rgba_stream,
-            alpha_threshold,
             has_transparent_pixels,
             palette,
             table,
@@ -821,18 +812,63 @@ pub(crate) fn finish_quality_low_res_quantized(
 pub(crate) fn index_rgba_frames_quality_high_res(
     rgba_stream: &[u8],
     alpha_threshold: u8,
-    all_opaque: bool,
 ) -> QualityIndexResult {
-    let pixel_count = rgba_stream.len() / 4;
-    if pixel_count <= QUALITY_U32_PIXEL_LIMIT {
-        if quality_prefers_high_precision_histogram(rgba_stream, alpha_threshold) {
-            index_rgba_frames_quality_u32::<5>(rgba_stream, alpha_threshold, all_opaque)
-        } else {
-            index_rgba_frames_quality_u32::<4>(rgba_stream, alpha_threshold, all_opaque)
+    let (pixels, _) = rgba_stream.as_chunks::<4>();
+    let mut table = take_quality_color_index_table(LARGE_COLOR_INDEX_CAP);
+    let mut palette = take_quality_palette(256);
+    // Both paths use one index per pixel. Reuse this buffer if the input
+    // needs quantization. Convert a color to RGB only on its first use.
+    let mut indexed = take_quantized_indexed(pixels.len());
+    let mut has_transparent_pixels = false;
+    let mut overflowed = false;
+    // Check the bounds once for the full scan.
+    assert!(indexed.len() == pixels.len());
+    for i in 0..pixels.len() {
+        let slot = &mut indexed[i];
+        let packed = u32::from_le_bytes(pixels[i]);
+        if (packed >> 24) < u32::from(alpha_threshold) {
+            has_transparent_pixels = true;
+            if palette.len() == 256 {
+                overflowed = true;
+                break;
+            }
+            *slot = u8::MAX;
+            continue;
         }
-    } else {
-        index_rgba_frames_quality_u64(rgba_stream, alpha_threshold, all_opaque)
+        let key = packed & 0x00ff_ffff;
+        if let Some(index) = table.get(key) {
+            *slot = index;
+            continue;
+        }
+        if palette.len() == 256 - usize::from(has_transparent_pixels) {
+            overflowed = true;
+            break;
+        }
+        let index = palette.len() as u8;
+        table.insert_if_absent(key, index);
+        palette.push(packed.swap_bytes() >> 8); // 0xAABBGGRR to 0x00RRGGBB
+        *slot = index;
     }
+    if !overflowed {
+        return QualityIndexResult::Exact(finish_quality_exact_indexed(
+            has_transparent_pixels,
+            palette,
+            table,
+            indexed,
+        ));
+    }
+    recycle_quantized_indexed(indexed);
+    recycle_quality_color_index_table(table);
+
+    let all_opaque = alpha_threshold == 0;
+    let plan = if pixels.len() > QUALITY_U32_PIXEL_LIMIT {
+        quantize_large_u64(rgba_stream, alpha_threshold, palette)
+    } else if quality_prefers_high_precision_histogram(rgba_stream, alpha_threshold) {
+        quantize_large_u32::<5>(rgba_stream, alpha_threshold, all_opaque, palette)
+    } else {
+        quantize_large_u32::<4>(rgba_stream, alpha_threshold, all_opaque, palette)
+    };
+    QualityIndexResult::Quantized(plan)
 }
 
 /// Smooth gradients expose the one weakness of a coarse 4-bit histogram:
@@ -952,14 +988,7 @@ pub(crate) fn recycle_quality_histogram_to_palette(table: Vec<u8>) {
 pub(crate) fn take_quantized_indexed(pixel_count: usize) -> Vec<u8> {
     REUSABLE_QUANTIZED_BYTES.with(|scratch| {
         let mut indexed = std::mem::take(&mut *scratch.borrow_mut());
-        if indexed.capacity() >= pixel_count {
-            // Every caller fills each indexed byte before reading it. The
-            // Wasm start hook reserves this common-size range, so only the
-            // logical length needs updating on the first real encode.
-            unsafe { indexed.set_len(pixel_count) };
-        } else {
-            indexed.resize(pixel_count, 0);
-        }
+        indexed.resize(pixel_count, 0);
         indexed
     })
 }
@@ -970,220 +999,69 @@ pub(crate) fn recycle_quantized_indexed(indexed: Vec<u8>) {
     });
 }
 
-pub(crate) fn take_quality_probe_indices(capacity: usize) -> Vec<u8> {
-    REUSABLE_QUANTIZED_BYTES.with(|scratch| {
-        let mut indexed = std::mem::take(&mut *scratch.borrow_mut());
-        indexed.clear();
-        if indexed.capacity() < capacity {
-            indexed.reserve(capacity - indexed.capacity());
-        }
-        indexed
-    })
-}
-
-pub(crate) fn index_rgba_frames_quality_u32<const BITS: usize>(
+pub(crate) fn quantize_large_u32<const BITS: usize>(
     rgba_stream: &[u8],
     alpha_threshold: u8,
     all_opaque: bool,
-) -> QualityIndexResult {
-    let pixel_count = rgba_stream.len() / 4;
-    let mut table = take_quality_color_index_table(COLOR_INDEX_CAP);
-    let mut palette = take_quality_palette(256);
-    // Quantized inputs discard the exact-prefix indices, so avoid reserving a
-    // full-image buffer before the palette decision is known.
-    let mut indexed = take_quality_probe_indices(pixel_count.min(4_096));
-    let mut has_transparent_pixels = false;
-    let rgba_pointer = rgba_stream.as_ptr();
-    let mut overflow_offset = None;
-    for pixel_index in 0..pixel_count {
-        if pixel_index == 4_096 {
-            indexed.reserve(pixel_count.saturating_sub(indexed.len()));
-        }
-        let packed = u32::from_le(unsafe {
-            std::ptr::read_unaligned(rgba_pointer.add(pixel_index * 4).cast())
-        });
-        let alpha = (packed >> 24) as u8;
-        if alpha < alpha_threshold {
-            has_transparent_pixels = true;
-            indexed.push(u8::MAX);
-            if palette.len() == 256 {
-                overflow_offset = Some((pixel_index + 1) * 4);
-                break;
-            }
-            continue;
-        }
-        let red = packed as u8;
-        let green = (packed >> 8) as u8;
-        let blue = (packed >> 16) as u8;
-        let rgb = rgb_key(red, green, blue);
-        if let Some(index) = table.get(rgb) {
-            indexed.push(index);
-            continue;
-        }
-        let color_limit = if has_transparent_pixels { 255 } else { 256 };
-        if palette.len() == color_limit {
-            overflow_offset = Some((pixel_index + 1) * 4);
-            break;
-        }
-        let index = palette.len() as u8;
-        table.insert_if_absent(rgb, index);
-        palette.push(rgb);
-        indexed.push(index);
-    }
-    if let Some(start_offset) = overflow_offset {
-        // Keep the exact-prefix fast path allocation-free. Once overflow is
-        // known, rebuild only that prefix and scan the remaining pixels once.
-        let mut histogram = take_quality_histogram_u32(1 << (BITS * 3));
-        // Map pixels directly from RGBA during literal emission. Retaining a
-        // u16 histogram cell for every pixel adds a large allocation, write,
-        // and read pass on multi-megapixel inputs; recomputing the compact
-        // 4-bit cell while emitting is cheaper and produces the same indices.
-        let probe_opaque =
-            !all_opaque && alpha_threshold != 0 && rgba_stream_samples_alpha_255(rgba_stream);
-        if probe_opaque {
-            let all_alpha_255 = accumulate_quality_histogram_u32_bits_remaining_opaque::<BITS, true>(
+    palette: Vec<u32>,
+) -> QualityIndexPlan {
+    let mut histogram = take_quality_histogram_u32(1 << (BITS * 3));
+    let has_transparent_pixels = if all_opaque {
+        accumulate_quality_histogram_u32_bits_remaining_opaque::<BITS, false>(
+            &mut histogram,
+            rgba_stream,
+            0,
+        );
+        false
+    } else {
+        let probe = rgba_stream_samples_alpha_255(rgba_stream);
+        let opaque = probe
+            && accumulate_quality_histogram_u32_bits_remaining_opaque::<BITS, true>(
                 &mut histogram,
                 rgba_stream,
                 0,
             );
-            if !all_alpha_255 {
-                histogram.fill(RgbHistogramBin32::default());
-                has_transparent_pixels = accumulate_quality_histogram_u32_bits_remaining_mixed::<
-                    BITS,
-                >(
-                    &mut histogram, rgba_stream, 0, alpha_threshold
-                );
-            }
+        if opaque {
+            false
         } else {
-            let mut prefix_offset = 0usize;
-            let rgba_pointer = rgba_stream.as_ptr();
-            while prefix_offset < start_offset {
-                let packed = u32::from_le(unsafe {
-                    std::ptr::read_unaligned(rgba_pointer.add(prefix_offset).cast())
-                });
-                if ((packed >> 24) as u8) >= alpha_threshold {
-                    add_quality_histogram_u32_bits_const::<BITS>(&mut histogram, packed);
-                }
-                prefix_offset += 4;
+            if probe {
+                histogram.fill(RgbHistogramBin32::default());
             }
-            if all_opaque {
-                accumulate_quality_histogram_u32_bits_remaining_opaque::<BITS, false>(
-                    &mut histogram,
-                    rgba_stream,
-                    start_offset,
-                );
-            } else {
-                has_transparent_pixels |=
-                    accumulate_quality_histogram_u32_bits_remaining_mixed::<BITS>(
-                        &mut histogram,
-                        rgba_stream,
-                        start_offset,
-                        alpha_threshold,
-                    );
-            }
+            accumulate_quality_histogram_u32_bits_remaining_mixed::<BITS>(
+                &mut histogram,
+                rgba_stream,
+                0,
+                alpha_threshold,
+            )
         }
-        recycle_quantized_indexed(indexed);
+    };
 
-        let colors = quality_colors_from_histogram_u32::<true>(&mut histogram);
-        recycle_quality_color_index_table(table);
-        recycle_quality_histogram_u32(histogram);
-        let plan = build_quality_index_plan_from_colors::<true, BITS>(
-            has_transparent_pixels,
-            colors,
-            palette,
-        );
-        QualityIndexResult::Quantized(plan)
-    } else {
-        QualityIndexResult::Exact(finish_quality_exact_indexed(
-            rgba_stream,
-            alpha_threshold,
-            has_transparent_pixels,
-            palette,
-            table,
-            indexed,
-        ))
-    }
+    let colors = quality_colors_from_histogram_u32::<true>(&mut histogram);
+    recycle_quality_histogram_u32(histogram);
+    build_quality_index_plan_from_colors::<true, BITS>(has_transparent_pixels, colors, palette)
 }
 
-pub(crate) fn index_rgba_frames_quality_u64(
+fn quantize_large_u64(
     rgba_stream: &[u8],
     alpha_threshold: u8,
-    all_opaque: bool,
-) -> QualityIndexResult {
-    let pixel_count = rgba_stream.len() / 4;
-    let mut table = take_quality_color_index_table(COLOR_INDEX_CAP);
-    let mut palette = take_quality_palette(256);
-    let mut indexed = take_quality_probe_indices(pixel_count.min(4096));
-    // Keep the exact-color probe independent from the large histogram. Exact
-    // inputs return their indexed stream directly, so building a histogram
-    // that will be discarded would turn a linear scan into needless work.
-    // Quantized inputs scan the full stream once for histogram accumulation
-    // after the short exact probe has found an overflow.
-    let mut has_transparent_pixels = false;
-    let rgba_pointer = rgba_stream.as_ptr();
-    let mut overflow_offset = None;
-    for pixel_index in 0..pixel_count {
-        if pixel_index == 4_096 {
-            indexed.reserve(pixel_count.saturating_sub(indexed.len()));
-        }
-        let packed = u32::from_le(unsafe {
-            std::ptr::read_unaligned(rgba_pointer.add(pixel_index * 4).cast())
-        });
-        let alpha = (packed >> 24) as u8;
-        if alpha < alpha_threshold {
-            has_transparent_pixels = true;
-            indexed.push(u8::MAX);
-            if palette.len() == 256 {
-                overflow_offset = Some((pixel_index + 1) * 4);
-                break;
-            }
-            continue;
-        }
-        let red = packed as u8;
-        let green = (packed >> 8) as u8;
-        let blue = (packed >> 16) as u8;
-        let rgb = rgb_key(red, green, blue);
-        if let Some(index) = table.get(rgb) {
-            indexed.push(index);
-            continue;
-        }
-        let color_limit = if has_transparent_pixels { 255 } else { 256 };
-        if palette.len() == color_limit {
-            overflow_offset = Some((pixel_index + 1) * 4);
-            break;
-        }
-        let index = palette.len() as u8;
-        table.insert_if_absent(rgb, index);
-        palette.push(rgb);
-        indexed.push(index);
-    }
-
-    if overflow_offset.is_none() {
-        return QualityIndexResult::Exact(finish_quality_exact_indexed(
-            rgba_stream,
-            alpha_threshold,
-            has_transparent_pixels,
-            palette,
-            table,
-            indexed,
-        ));
-    }
-
+    palette: Vec<u32>,
+) -> QualityIndexPlan {
+    // Only the wide histogram needs a separate alpha scan. An exact
+    // palette can return before this scan, even on a very large image.
+    let all_opaque =
+        alpha_threshold == 0 || !rgba_stream_has_transparent_pixels(rgba_stream, alpha_threshold);
     let mut histogram = take_quality_histogram_u64(QUALITY_HISTOGRAM_LEN);
-    has_transparent_pixels |= accumulate_quality_histogram_u64_via_u32(
+    let has_transparent_pixels = accumulate_quality_histogram_u64_via_u32(
         &mut histogram,
         rgba_stream,
         alpha_threshold,
         all_opaque,
     );
-
     let colors = quality_colors_from_histogram_u64(&mut histogram);
-    recycle_quality_color_index_table(table);
     recycle_quality_histogram_u64(histogram);
-    let plan = build_quality_index_plan_from_colors::<false, QUALITY_HISTOGRAM_BITS>(
+    build_quality_index_plan_from_colors::<false, QUALITY_HISTOGRAM_BITS>(
         has_transparent_pixels,
         colors,
         palette,
-    );
-    QualityIndexResult::Quantized(plan)
+    )
 }
