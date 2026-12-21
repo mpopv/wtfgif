@@ -65,16 +65,19 @@ describe("encode-only quality entry", () => {
 		const encode =
 			module.encode_rgba_quality_low_res_constant_delay_scratch_from_input;
 		let stableColors = 0;
+		let fullPalette = false;
 		const prepareEncode = vi.fn((...args: Parameters<typeof encode>) => {
 			const [bytes, width, height, count] = args;
-			if (width === 128 && height === 128 && count === 12) {
+			if (width === 128 && height === 128 && (count === 8 || count === 12)) {
 				const start = reserve.mock.results[0]!.value;
 				const pixels = new Uint32Array(
 					module.wasm_memory().buffer,
 					start,
 					bytes / 4,
 				);
-				stableColors = new Set(pixels).size;
+				const colors = new Set(pixels).size;
+				if (count === 12) stableColors = colors;
+				if (count === 8 && colors === 256) fullPalette = true;
 			}
 			return encode(...args);
 		});
@@ -123,7 +126,8 @@ describe("encode-only quality entry", () => {
 				false,
 			);
 			const frameArrayPasses = 16;
-			expect(prepareEncode).toHaveBeenCalledTimes(22 + frameArrayPasses);
+			const lowResCalls = 23 + frameArrayPasses;
+			expect(prepareEncode).toHaveBeenCalledTimes(lowResCalls);
 			expect(prepareEncode).toHaveBeenCalledWith(
 				128 * 128 * 8 * 4,
 				128,
@@ -136,6 +140,7 @@ describe("encode-only quality entry", () => {
 				true,
 				false,
 			);
+			expect(fullPalette).toBe(true);
 			expect(stableColors).toBe(3);
 			// The frame-array pass runs the default smallest mode.
 			expect(prepareEncode).toHaveBeenLastCalledWith(
@@ -172,7 +177,7 @@ describe("encode-only quality entry", () => {
 				delay: 10,
 			});
 			expect(prepare).toHaveBeenCalledTimes(1);
-			expect(prepareEncode).toHaveBeenCalledTimes(23 + frameArrayPasses);
+			expect(prepareEncode).toHaveBeenCalledTimes(lowResCalls + 1);
 			expect(prepareLargeEncode).toHaveBeenCalledTimes(1);
 			expect(prepareOutputPointer).toHaveBeenCalledTimes(2 + frameArrayPasses);
 			expect(reserve).toHaveBeenCalledTimes(1);

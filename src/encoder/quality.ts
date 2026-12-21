@@ -278,6 +278,26 @@ export function prepareQualityEncoderRuntime(
 		);
 	}
 
+	// Prepare the full exact palette scan with 256 distinct colors.
+	// The image below with long runs uses a different scan.
+	const fullPalette = inputPixels();
+	for (let pixel = 0; pixel < 256; pixel += 1) {
+		fullPalette[pixel] = 0xff000000 | (Math.imul(pixel, 16777619) & 0xffffff);
+	}
+	repeatPattern(fullPalette, 256);
+	module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
+		QUALITY_TIER_PIXEL_COUNT * 4,
+		128,
+		128,
+		8,
+		0,
+		0,
+		DEFAULT_ALPHA_THRESHOLD,
+		false,
+		false,
+		false,
+	);
+
 	const exactPixelCount = 64 * 64 * 12;
 	const exactPixels = inputPixels(exactPixelCount);
 	const exactPalette = [

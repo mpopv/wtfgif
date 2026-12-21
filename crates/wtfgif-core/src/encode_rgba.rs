@@ -12,8 +12,8 @@ pub(crate) struct ColorIndexTable {
 
 pub(crate) const COLOR_INDEX_EMPTY: u32 = 0x00ff_01fe;
 
-// Large exact images use a sparse table. Each entry holds the full color
-// and its palette index. Smaller images use the original compact table.
+// Both exact scans use a sparse table to reduce collisions. Palette
+// planning uses fewer lookups and keeps the smaller table.
 pub(crate) const LARGE_COLOR_INDEX_CAP: usize = 1 << 13;
 
 impl ColorIndexTable {
@@ -565,7 +565,7 @@ pub(crate) fn encode_rgba_quality_low_res_exact_gif_inner_with_output<const COAL
             );
         }
     }
-    match index_rgba_frames_quality_low_res_exact::<COALESCE_RUNS>(
+    match index_rgba_frames_quality_exact::<COALESCE_RUNS>(
         rgba_stream,
         alpha_threshold,
         usize::from(width),

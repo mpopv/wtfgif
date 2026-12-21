@@ -566,8 +566,8 @@ fn quality_exact_direct_buffer_preserves_runs_and_transparency() {
     }
 
     for result in [
-        index_rgba_frames_quality_low_res_exact::<false>(&rgba, TRANSPARENT_ALPHA_THRESHOLD, 0),
-        index_rgba_frames_quality_low_res_exact::<true>(&rgba, TRANSPARENT_ALPHA_THRESHOLD, 0),
+        index_rgba_frames_quality_exact::<false>(&rgba, TRANSPARENT_ALPHA_THRESHOLD, 0),
+        index_rgba_frames_quality_exact::<true>(&rgba, TRANSPARENT_ALPHA_THRESHOLD, 0),
     ] {
         let QualityIndexResult::Exact((palette, indexed, transparent_index)) = result else {
             panic!("three opaque colors plus transparency must remain exact");
@@ -622,12 +622,12 @@ fn exact_row_reuse_matches_full_run_scan() {
     rgba[(WIDTH * 2 + 12) * 4..(WIDTH * 2 + 12) * 4 + 4].copy_from_slice(&[0x40, 0x50, 0x60, 255]);
 
     let QualityIndexResult::Exact(without_reuse) =
-        index_rgba_frames_quality_low_res_exact::<true>(&rgba, TRANSPARENT_ALPHA_THRESHOLD, 0)
+        index_rgba_frames_quality_exact::<true>(&rgba, TRANSPARENT_ALPHA_THRESHOLD, 0)
     else {
         panic!("test image must remain exact");
     };
     let QualityIndexResult::Exact(with_reuse) =
-        index_rgba_frames_quality_low_res_exact::<true>(&rgba, TRANSPARENT_ALPHA_THRESHOLD, WIDTH)
+        index_rgba_frames_quality_exact::<true>(&rgba, TRANSPARENT_ALPHA_THRESHOLD, WIDTH)
     else {
         panic!("test image must remain exact with row reuse");
     };
@@ -738,7 +738,7 @@ fn likely_exact_delta_probe_falls_back_without_changing_quantization() {
         TRANSPARENT_ALPHA_THRESHOLD,
     ));
 
-    let expected = match index_rgba_frames_quality_low_res(&rgba, TRANSPARENT_ALPHA_THRESHOLD) {
+    let expected = match index_rgba_frames_quality_result(&rgba, TRANSPARENT_ALPHA_THRESHOLD) {
         QualityIndexResult::Exact(_) => panic!("fixture must overflow the exact palette"),
         QualityIndexResult::Quantized(plan) => {
             plan.into_indexed(&rgba, TRANSPARENT_ALPHA_THRESHOLD)
@@ -1718,29 +1718,32 @@ fn large_exact_palette_preserves_rgb_order_and_transparency_at_the_limit() {
     // The last opaque color has the same packed key as COLOR_INDEX_EMPTY.
     rgba[255 * 4..].copy_from_slice(&[254, 1, 255, 255]);
     rgba[254 * 4 + 3] = 178;
-    let expected = index_rgba_frames_quality_low_res_exact::<false>(&rgba, 179, 0);
-    let actual = index_rgba_frames_quality_high_res(&rgba, 179);
+    let expected = index_rgba_frames_quality_exact::<true>(&rgba, 179, 0);
+    let actual = index_rgba_frames_quality_exact::<false>(&rgba, 179, 0);
     let (QualityIndexResult::Exact(expected), QualityIndexResult::Exact(actual)) =
         (expected, actual)
     else {
         panic!("255 colors and one transparent entry fit in the palette");
     };
     assert_eq!(actual, expected);
+    assert_eq!(actual.0[254], 0x00fe_01ff);
     assert_eq!(actual.2, Some(255));
     assert_eq!(&actual.1[254..], &[255, 254]);
 
+    // Force a late overflow on an input above the small-image limit.
+    rgba = rgba.repeat(4096);
     rgba.extend_from_slice(&[255, 1, 255, 255]);
     assert!(matches!(
-        index_rgba_frames_quality_high_res(&rgba, 179),
+        index_rgba_frames_quality_result(&rgba, 179),
         QualityIndexResult::Quantized(_)
     ));
     assert!(matches!(
-        index_rgba_frames_quality_high_res(&rgba, 0),
+        index_rgba_frames_quality_result(&rgba, 0),
         QualityIndexResult::Exact((_, _, None))
     ));
     rgba.extend_from_slice(&[5, 4, 3, 255]);
     assert!(matches!(
-        index_rgba_frames_quality_high_res(&rgba, 0),
+        index_rgba_frames_quality_result(&rgba, 0),
         QualityIndexResult::Quantized(_)
     ));
 }

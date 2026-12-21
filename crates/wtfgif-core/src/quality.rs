@@ -98,7 +98,7 @@ pub(crate) fn index_rgba_frames_quality_result(
     if pixel_count <= QUALITY_LOW_RES_PIXEL_LIMIT {
         return index_rgba_frames_quality_low_res(rgba_stream, alpha_threshold);
     }
-    index_rgba_frames_quality_high_res(rgba_stream, alpha_threshold)
+    index_rgba_frames_quality_exact::<false>(rgba_stream, alpha_threshold, 0)
 }
 
 pub(crate) fn index_rgba_frames_quality_low_res(
@@ -112,7 +112,7 @@ pub(crate) fn index_rgba_frames_quality_low_res(
             take_quality_palette(256),
         ));
     }
-    index_rgba_frames_quality_low_res_exact::<false>(rgba_stream, alpha_threshold, 0)
+    index_rgba_frames_quality_exact::<false>(rgba_stream, alpha_threshold, 0)
 }
 
 /// The delta encoder is already a distinct advanced path, so give flat source
@@ -135,7 +135,7 @@ pub(crate) fn index_rgba_frames_quality_low_res_delta(
             take_quality_palette(256),
         ))
     } else {
-        index_rgba_frames_quality_low_res_exact::<true>(rgba_stream, alpha_threshold, 0)
+        index_rgba_frames_quality_exact::<true>(rgba_stream, alpha_threshold, 0)
     };
     match result {
         QualityIndexResult::Exact(exact) => exact,
@@ -422,31 +422,21 @@ pub(crate) fn rgba_ranges_equal(left: *const u8, right: *const u8, pixel_count: 
 }
 
 #[inline(never)]
-pub(crate) fn index_rgba_frames_quality_low_res_exact<const COALESCE_RUNS: bool>(
+pub(crate) fn index_rgba_frames_quality_exact<const COALESCE_RUNS: bool>(
     rgba_stream: &[u8],
     alpha_threshold: u8,
     row_pixel_count: usize,
 ) -> QualityIndexResult {
     let pixel_count = rgba_stream.len() / 4;
-    // The initialization hook enters with an empty stream solely to compile
-    // this hot function. The first real encode must still allocate cold
-    // scratch, so do not touch the reusable color table here.
+    // Initialization can call this function without input to compile it.
     if pixel_count == 0 {
         return QualityIndexResult::Exact((Vec::new(), Vec::new(), None));
     }
-    let mut table = take_quality_color_index_table(COLOR_INDEX_CAP);
+    let mut table = take_quality_color_index_table(LARGE_COLOR_INDEX_CAP);
     let mut palette = take_quality_palette(256);
-    // Delay histogram updates until the exact-color probe overflows. Exact
-    // inputs are common for flat/illustrated frames, and their histogram is
-    // discarded immediately; overflowing inputs replay only the tiny prefix
-    // that was already scanned before the 257th color was discovered.
-    // Keep the exact-prefix indices so <=256-color inputs do not require a
-    // second full RGBA scan after the palette decision is known.
-    // The reusable buffer is already reserved during Wasm initialization for
-    // the common image sizes. Give it its final length up front so exact-color
-    // inputs can write indices directly instead of growing and updating Vec
-    // length once per pixel. Overflow paths discard the partially written u8
-    // buffer without reading it and then reuse the same capacity for mapping.
+    // Both scans search in input byte order and convert each new color
+    // to RGB once. If the palette overflows, reuse the index buffer for
+    // the quantized image without reading the partial result.
     let mut indexed = take_quantized_indexed(pixel_count);
     let indexed_pointer = indexed.as_mut_ptr();
     let mut has_transparent_pixels = false;
@@ -489,8 +479,8 @@ pub(crate) fn index_rgba_frames_quality_low_res_exact<const COALESCE_RUNS: bool>
                 }
                 u8::MAX
             } else {
-                let rgb = rgb_key(packed as u8, (packed >> 8) as u8, (packed >> 16) as u8);
-                if let Some(index) = table.get(rgb) {
+                let key = packed & 0x00ff_ffff;
+                if let Some(index) = table.get(key) {
                     index
                 } else {
                     let color_limit = if has_transparent_pixels { 255 } else { 256 };
@@ -499,8 +489,8 @@ pub(crate) fn index_rgba_frames_quality_low_res_exact<const COALESCE_RUNS: bool>
                         break;
                     }
                     let index = palette.len() as u8;
-                    table.insert_if_absent(rgb, index);
-                    palette.push(rgb);
+                    table.insert_if_absent(key, index);
+                    palette.push(packed.swap_bytes() >> 8);
                     index
                 }
             };
@@ -508,49 +498,47 @@ pub(crate) fn index_rgba_frames_quality_low_res_exact<const COALESCE_RUNS: bool>
             pixel_index = run_end;
         }
     } else {
-        let mut previous_rgb = u32::MAX;
-        let mut previous_index = 0u8;
-        for pixel_index in 0..pixel_count {
-            let packed = u32::from_le(unsafe {
-                std::ptr::read_unaligned(rgba_pointer.add(pixel_index * 4).cast())
-            });
-            let alpha = (packed >> 24) as u8;
-            if alpha < alpha_threshold {
+        let (pixels, _) = rgba_stream.as_chunks::<4>();
+        // Check the bounds once. Keep the lookup and write together.
+        // A shared helper that returned an index slowed this scan in Wasm.
+        assert!(indexed.len() == pixels.len());
+        for i in 0..pixels.len() {
+            let slot = &mut indexed[i];
+            let packed = u32::from_le_bytes(pixels[i]);
+            if (packed >> 24) < u32::from(alpha_threshold) {
                 has_transparent_pixels = true;
-                unsafe { *indexed_pointer.add(pixel_index) = u8::MAX };
                 if palette.len() == 256 {
                     overflowed = true;
                     break;
                 }
+                *slot = u8::MAX;
                 continue;
             }
-            let rgb = rgb_key(packed as u8, (packed >> 8) as u8, (packed >> 16) as u8);
-            if rgb == previous_rgb {
-                unsafe { *indexed_pointer.add(pixel_index) = previous_index };
+            let key = packed & 0x00ff_ffff;
+            if let Some(index) = table.get(key) {
+                *slot = index;
                 continue;
             }
-            if let Some(index) = table.get(rgb) {
-                previous_rgb = rgb;
-                previous_index = index;
-                unsafe { *indexed_pointer.add(pixel_index) = index };
-                continue;
-            }
-            let color_limit = if has_transparent_pixels { 255 } else { 256 };
-            if palette.len() == color_limit {
+            if palette.len() == 256 - usize::from(has_transparent_pixels) {
                 overflowed = true;
                 break;
             }
             let index = palette.len() as u8;
-            table.insert_if_absent(rgb, index);
-            palette.push(rgb);
-            previous_rgb = rgb;
-            previous_index = index;
-            unsafe { *indexed_pointer.add(pixel_index) = index };
+            table.insert_if_absent(key, index);
+            palette.push(packed.swap_bytes() >> 8); // 0xAABBGGRR to 0x00RRGGBB
+            *slot = index;
         }
     }
     if overflowed {
         recycle_quantized_indexed(indexed);
         recycle_quality_color_index_table(table);
+        if !COALESCE_RUNS && pixel_count > QUALITY_LOW_RES_PIXEL_LIMIT {
+            return QualityIndexResult::Quantized(quantize_large(
+                rgba_stream,
+                alpha_threshold,
+                palette,
+            ));
+        }
         QualityIndexResult::Quantized(index_rgba_frames_quality_low_res_quantized(
             rgba_stream,
             alpha_threshold,
@@ -809,66 +797,15 @@ pub(crate) fn finish_quality_low_res_quantized(
     )
 }
 
-pub(crate) fn index_rgba_frames_quality_high_res(
-    rgba_stream: &[u8],
-    alpha_threshold: u8,
-) -> QualityIndexResult {
-    let (pixels, _) = rgba_stream.as_chunks::<4>();
-    let mut table = take_quality_color_index_table(LARGE_COLOR_INDEX_CAP);
-    let mut palette = take_quality_palette(256);
-    // Both paths use one index per pixel. Reuse this buffer if the input
-    // needs quantization. Convert a color to RGB only on its first use.
-    let mut indexed = take_quantized_indexed(pixels.len());
-    let mut has_transparent_pixels = false;
-    let mut overflowed = false;
-    // Check the bounds once for the full scan.
-    assert!(indexed.len() == pixels.len());
-    for i in 0..pixels.len() {
-        let slot = &mut indexed[i];
-        let packed = u32::from_le_bytes(pixels[i]);
-        if (packed >> 24) < u32::from(alpha_threshold) {
-            has_transparent_pixels = true;
-            if palette.len() == 256 {
-                overflowed = true;
-                break;
-            }
-            *slot = u8::MAX;
-            continue;
-        }
-        let key = packed & 0x00ff_ffff;
-        if let Some(index) = table.get(key) {
-            *slot = index;
-            continue;
-        }
-        if palette.len() == 256 - usize::from(has_transparent_pixels) {
-            overflowed = true;
-            break;
-        }
-        let index = palette.len() as u8;
-        table.insert_if_absent(key, index);
-        palette.push(packed.swap_bytes() >> 8); // 0xAABBGGRR to 0x00RRGGBB
-        *slot = index;
-    }
-    if !overflowed {
-        return QualityIndexResult::Exact(finish_quality_exact_indexed(
-            has_transparent_pixels,
-            palette,
-            table,
-            indexed,
-        ));
-    }
-    recycle_quantized_indexed(indexed);
-    recycle_quality_color_index_table(table);
-
+fn quantize_large(rgba_stream: &[u8], alpha_threshold: u8, palette: Vec<u32>) -> QualityIndexPlan {
     let all_opaque = alpha_threshold == 0;
-    let plan = if pixels.len() > QUALITY_U32_PIXEL_LIMIT {
+    if rgba_stream.len() / 4 > QUALITY_U32_PIXEL_LIMIT {
         quantize_large_u64(rgba_stream, alpha_threshold, palette)
     } else if quality_prefers_high_precision_histogram(rgba_stream, alpha_threshold) {
         quantize_large_u32::<5>(rgba_stream, alpha_threshold, all_opaque, palette)
     } else {
         quantize_large_u32::<4>(rgba_stream, alpha_threshold, all_opaque, palette)
-    };
-    QualityIndexResult::Quantized(plan)
+    }
 }
 
 /// Smooth gradients expose the one weakness of a coarse 4-bit histogram:
