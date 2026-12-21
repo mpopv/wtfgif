@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { prepareQualityEncoderRuntime } from "../src/encoder/quality";
 import * as wtfgif from "../src/index";
 import {
 	cleanupWasm,
@@ -92,6 +94,29 @@ describe("WebAssembly runtime integration", () => {
 		} finally {
 			wtfgif.cleanupWasm();
 		}
+	});
+
+	test("writes the same preparation images after Wasm memory grows", () => {
+		function images(grow: boolean) {
+			const memory = new WebAssembly.Memory({ initial: 64 });
+			const hashes: string[] = [];
+			function capture(length: number) {
+				const pixels = new Uint8Array(memory.buffer, 0, length);
+				hashes.push(createHash("sha256").update(pixels).digest("hex"));
+				if (grow) memory.grow(1);
+				return 0;
+			}
+			const module = createFakeWasmCoreModule({
+				wasm_memory: () => memory,
+				encode_rgba_quality_gif_constant_delay_scratch_from_input: capture,
+				encode_rgba_quality_low_res_constant_delay_scratch_from_input: capture,
+			});
+			prepareQualityEncoderRuntime(module, memory, 0);
+			return hashes;
+		}
+		const expected = images(false);
+		expect(expected.length).toBeGreaterThan(1);
+		expect(images(true)).toEqual(expected);
 	});
 
 	test("prepares a cropped change on an opaque canvas", () => {

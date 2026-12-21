@@ -29,6 +29,8 @@ All notable changes to wtfgif are documented here.
 - Prepare the compression methods during explicit initialization. This
   increases startup time, especially for the full package. Call
   `initializeWasmGlobally()` once before the first request.
+- Use the current WebAssembly memory for each preparation image. This
+  prevents a delay on the first encode if memory grows during initialization.
 - If you call the three low-level `encode_rgba_quality_*_scratch_from_input`
   WebAssembly functions directly, pass the new final argument `nearest`.
   Use `false` for the default color mapping. Use the JavaScript and

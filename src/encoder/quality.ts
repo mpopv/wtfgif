@@ -97,11 +97,11 @@ export function prepareQualityEncoderRuntime(
 	memory: WebAssembly.Memory,
 	inputPointer: number,
 ): void {
-	const largeTierPixels = new Uint32Array(
-		memory.buffer,
-		inputPointer,
-		QUALITY_LARGE_TIER_PIXEL_COUNT,
-	);
+	// Each encode can grow Wasm memory and detach the previous view.
+	// Read the current buffer before writing each new sample.
+	const inputPixels = (length = QUALITY_TIER_PIXEL_COUNT) =>
+		new Uint32Array(memory.buffer, inputPointer, length);
+	const largeTierPixels = inputPixels(QUALITY_LARGE_TIER_PIXEL_COUNT);
 	for (let pixel = 0; pixel < 32768; pixel += 1) {
 		const cell = (pixel * 32429) & 32767;
 		const red = ((cell >> 10) << 3) | 4;
@@ -123,11 +123,7 @@ export function prepareQualityEncoderRuntime(
 		false,
 	);
 
-	const tierPixels = new Uint32Array(
-		memory.buffer,
-		inputPointer,
-		QUALITY_TIER_PIXEL_COUNT,
-	);
+	const tierPixels = inputPixels();
 	// Tier the split-pair histogram loop with one fixed opaque encode. The
 	// ordinary mixed-alpha preparation immediately below remains last so this
 	// does not displace its shared hot state.
@@ -156,7 +152,7 @@ export function prepareQualityEncoderRuntime(
 	// Tier the ordinary leading-opaque mixed-alpha scanner separately from the
 	// clear-canvas scanner below. Both feeds are source-independent and the
 	// clear-canvas feed remains last so its reusable data state is unchanged.
-	fillHistogram(tierPixels, 2048, 1);
+	fillHistogram(inputPixels(), 2048, 1);
 	module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
 		QUALITY_TIER_PIXEL_COUNT * 4,
 		128,
@@ -172,7 +168,7 @@ export function prepareQualityEncoderRuntime(
 	// Tier the normal-resolution Wu planner used once a 4-bit histogram has
 	// more than 2,048 occupied cells. Unequal deterministic cell counts avoid
 	// the separate Cartesian-grid shortcut.
-	fillHistogram(tierPixels, 2560);
+	fillHistogram(inputPixels(), 2560);
 	module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
 		QUALITY_TIER_PIXEL_COUNT * 4,
 		128,
@@ -185,7 +181,7 @@ export function prepareQualityEncoderRuntime(
 		false,
 		false,
 	);
-	fillHistogram(tierPixels, 2048, 0);
+	fillHistogram(inputPixels(), 2048, 0);
 	// Prepare both compression methods on a full animation. A single
 	// pixel does not trigger optimized Wasm code for the dictionary.
 	for (let iteration = 0; iteration < 4; iteration += 1) {
@@ -204,11 +200,12 @@ export function prepareQualityEncoderRuntime(
 	}
 
 	const gridPixelCount = 8 * 12 * 16;
+	const gridPixels = inputPixels(gridPixelCount);
 	for (let pixel = 0; pixel < gridPixelCount; pixel += 1) {
 		const red = ((pixel % 8) << 5) | 16;
 		const green = (((Math.floor(pixel / 8) % 12) << 4) | 8) & 255;
 		const blue = ((Math.floor(pixel / (8 * 12)) << 4) | 8) & 255;
-		tierPixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
+		gridPixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
 	}
 	for (let iteration = 0; iteration < 3; iteration += 1) {
 		module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
@@ -229,6 +226,7 @@ export function prepareQualityEncoderRuntime(
 	// route. Three shades per 4-bit cell create more than 256 exact RGB values
 	// while collapsing to 128 histogram representatives.
 	const directPixelCount = 32 * 16 * 2;
+	const directPixels = inputPixels(directPixelCount);
 	const directShades = [2, 8, 14];
 	for (let pixel = 0; pixel < directPixelCount; pixel += 1) {
 		const cell = (pixel * 73) & 127;
@@ -236,7 +234,7 @@ export function prepareQualityEncoderRuntime(
 		const red = ((cell >> 4) << 4) | shade;
 		const green = (((cell >> 2) & 3) << 4) | shade;
 		const blue = ((cell & 3) << 4) | shade;
-		tierPixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
+		directPixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
 	}
 	for (let iteration = 0; iteration < 3; iteration += 1) {
 		module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
@@ -255,13 +253,15 @@ export function prepareQualityEncoderRuntime(
 	// A transparent input with all 256 coarse cells exercises the exact
 	// one-cell merge selected when transparency leaves 255 palette slots.
 	const singleMergePixelCount = 32 * 16 * 2;
+	const singleMergePixels = inputPixels(singleMergePixelCount);
 	for (let pixel = 0; pixel < singleMergePixelCount; pixel += 1) {
 		const cell = pixel & 255;
 		const red = ((cell >> 5) << 5) | 16;
 		const green = (((cell >> 2) & 7) << 5) | 16;
 		const blue = ((cell & 3) << 6) | 32;
 		const alpha = pixel < 768 ? 255 : 0;
-		tierPixels[pixel] = (alpha << 24) | (blue << 16) | (green << 8) | red;
+		singleMergePixels[pixel] =
+			(alpha << 24) | (blue << 16) | (green << 8) | red;
 	}
 	for (let iteration = 0; iteration < 3; iteration += 1) {
 		module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
@@ -279,6 +279,7 @@ export function prepareQualityEncoderRuntime(
 	}
 
 	const exactPixelCount = 64 * 64 * 12;
+	const exactPixels = inputPixels(exactPixelCount);
 	const exactPalette = [
 		0xff20100c, 0xff30c4f5, 0xff6f47ef, 0xffb28a11, 0xffa0d606, 0xffffffff,
 		0xff5634a2, 0xff18b070,
@@ -287,7 +288,7 @@ export function prepareQualityEncoderRuntime(
 		const x = pixel & 63;
 		const y = (pixel >> 6) & 63;
 		const frame = pixel >> 12;
-		tierPixels[pixel] = exactPalette[((x >> 3) + (y >> 3) + frame * 3) & 7]!;
+		exactPixels[pixel] = exactPalette[((x >> 3) + (y >> 3) + frame * 3) & 7]!;
 	}
 	for (let iteration = 0; iteration < 4; iteration += 1) {
 		module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
@@ -306,11 +307,7 @@ export function prepareQualityEncoderRuntime(
 	// Keep the right quarter fixed. Changes at both corners would skip the
 	// row scan and leave the cropped image and fill paths unprepared.
 	const stablePixelCount = 128 * 128 * 12;
-	const stablePixels = new Uint32Array(
-		memory.buffer,
-		inputPointer,
-		stablePixelCount,
-	);
+	const stablePixels = inputPixels(stablePixelCount);
 	for (let pixel = 0; pixel < 128 * 128 * 3; pixel += 1) {
 		const x = pixel & 127;
 		const y = (pixel >> 7) & 127;
