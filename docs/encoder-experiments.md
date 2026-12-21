@@ -1,89 +1,197 @@
 # Encoder changes since 3.4.0
 
-Generation time has priority over startup time. Call `initializeWasmGlobally()`
-once before the first request. The encoder prepares both compression methods.
-The two options that require more work per pixel are off by default.
+Call `initializeWasmGlobally()` once before the first request. It prepares
+both compression methods. The encoder uses more time at startup to reduce
+generation time. The two new palette options are off by default.
 
-## Results with the selected changes
+## Results for 3.5.0
 
-The tables compare local commit `f10e1f8` with the published npm package
-`wtfgif@3.4.0`. The first table gives each of ten animations the same weight.
-For each input, divide the new measurement by the 3.4.0 measurement.
-Take the geometric mean of these ratios. Subtract one and multiply by 100.
-A negative number means a smaller file or less time.
-The two special compression tests are separate.
+These tests compare commit `aeb1876` with the published package
+`wtfgif@3.4.0`. Each time is the median for one input. The first encode
+starts after initialization. For the table, divide each 3.5.0 result by
+its 3.4.0 result. Take the geometric mean of the ten standard input ratios.
+A negative change means a smaller file or less time.
 
 | Entry point and mode | GIF size | First encode time | Repeat time | Initialization time |
 | --- | ---: | ---: | ---: | ---: |
-| `wtfgif/encode`, default | −0.2% | −1.2% | −3.9% | +8.3% |
-| `wtfgif/encode`, fastest | 0% | +0.4% | −3.4% | +8.0% |
-| `wtfgif`, global default | −0.2% | −57.6% | −16.0% | +531.4% |
-| `wtfgif`, local default | 0% | −64.4% | −6.2% | +529.3% |
-| `wtfgif/encode`, nearest | +0.6% | +70.1% | +39.5% | +8.6% |
-| `wtfgif`, local smallest | −67.9% | −38.6% | +107.8% | +529.1% |
+| `wtfgif/encode`, default | −0.28% | −20.6% | −22.1% | +6.6% |
+| `wtfgif/encode`, fastest | −0.30% | −9.1% | −6.8% | +6.6% |
+| `wtfgif`, global default | −0.28% | −64.4% | −28.9% | +508.6% |
+| `wtfgif`, local default | 0% | −74.8% | −30.1% | +511.0% |
+| `wtfgif/encode`, nearest | +0.51% | +50.3% | +20.8% | +6.3% |
+| `wtfgif`, local smallest | −67.85% | −58.5% | +33.5% | +511.6% |
 
-The first four rows kept all decoded pixels. Fastest mode in `wtfgif/encode`
-also kept all GIF bytes. The last two rows compare an optional setting
-with the corresponding global or local default in 3.4.0. Select nearest
-colors for higher RGB quality. Select local compression for smaller files
-with a separate palette per frame. Both settings cost time on repeat calls.
+The first four modes kept all displayed pixels, frame delays and loop counts.
+The last two rows compare the new options with the 3.4.0 defaults. Nearest
+mapping reduced RGB error on the inputs that needed quantization.
+Local compression reduced file size. Both options can increase the time
+for later calls.
 
-The change in first encode time for `wtfgif/encode` was too small to confirm.
-The 95% intervals were −4.3% to +0.3% for the default and −2.7% to +3.7%
-for fastest. Repeat time fell in both modes. The intervals were −4.7% to
-−2.8% and −4.4% to −2.3%. These intervals use 3,000 bootstrap samples.
-Each sample draws process pairs with replacement within each animation.
-The intervals describe timing variation on this machine for these ten inputs.
+For `wtfgif/encode`, the 95% intervals for the change in default generation
+time were −21.18% to −19.55% on the first call and −22.72% to −21.69%
+on repeat calls. For fastest mode, the intervals were
+−9.82% to −8.10% and −7.33% to −6.18%, respectively.
+Each interval uses 4,000 bootstrap samples. Each sample draws process pairs
+with replacement within each input. The intervals describe the variation
+on this machine for these inputs.
 
 ### MakeEmoji results
 
-Each cell gives the median for 3.4.0 and the median for the selected build.
-Times are in milliseconds. The first encode time excludes initialization.
+Each cell gives the 3.4.0 result and the 3.5.0 result. Times are in milliseconds.
 
 | Entry point and mode | Initialization | First encode | Repeat | GIF bytes | RGB PSNR, dB |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `wtfgif/encode`, default | 21.025 → 22.751 | 1.230 → 1.234 | 1.016 → 0.981 | 41,422 → 41,151 | 34.12 → 34.12 |
-| `wtfgif/encode`, fastest | 21.921 → 23.497 | 0.629 → 0.620 | 0.410 → 0.403 | 74,914 → 74,914 | 34.12 → 34.12 |
-| `wtfgif`, global default | 3.579 → 22.848 | 2.766 → 1.331 | 1.042 → 0.962 | 41,422 → 41,151 | 34.12 → 34.12 |
-| `wtfgif`, local default | 3.749 → 23.863 | 2.567 → 1.094 | 0.598 → 0.551 | 143,536 → 143,536 | 38.28 → 38.28 |
-| `wtfgif/encode`, nearest | 21.025 → 22.788 | 1.230 → 3.186 | 1.016 → 2.270 | 41,422 → 41,722 | 34.12 → 34.63 |
-| `wtfgif`, local smallest | 3.749 → 23.590 | 2.567 → 1.856 | 0.598 → 1.277 | 143,536 → 50,374 | 38.28 → 38.28 |
+| `wtfgif/encode`, default | 20.845 → 22.229 | 1.205 → 1.026 | 0.983 → 0.757 | 41,422 → 41,151 | 34.12 → 34.12 |
+| `wtfgif/encode`, fastest | 20.793 → 22.121 | 0.600 → 0.568 | 0.400 → 0.376 | 74,914 → 74,328 | 34.12 → 34.12 |
+| `wtfgif`, global default | 3.618 → 22.076 | 2.726 → 1.135 | 1.040 → 0.799 | 41,422 → 41,151 | 34.12 → 34.12 |
+| `wtfgif`, local default | 3.594 → 22.103 | 2.484 → 0.933 | 0.573 → 0.454 | 143,536 → 143,536 | 38.28 → 38.28 |
+| `wtfgif/encode`, nearest | 20.845 → 22.202 | 1.205 → 3.037 | 0.983 → 2.105 | 41,422 → 41,722 | 34.12 → 34.63 |
+| `wtfgif`, local smallest | 3.594 → 22.078 | 2.484 → 1.574 | 0.573 → 0.994 | 143,536 → 50,374 | 38.28 → 38.28 |
 
-The full package now reserves 4 MiB for input. Both entry points prepare
-the global encoder with fixed images. The full package also prepares the
-local encoder. This costs about 20 ms more at startup for the full package.
-The median time to load, initialize and encode the first MakeEmoji GIF
-increased from 6.347 to 24.231 ms for its default mode. For the smaller
-`wtfgif/encode` entry point, this time increased from 22.276 to 24.029 ms.
+In the full package, the encoder reserves 4 MiB for input and prepares
+the global and local palette paths. The median time to load, initialize
+and encode the first MakeEmoji GIF in default mode changed as follows.
 
-Preparing only the local encoder increased repeat time by 6.9% on the
-animation with disjoint palettes. With both encoders ready, repeat time
-changed from 0.640 to 0.644 ms. The 95% interval for the change included
-zero. First encode time fell from 1.870 to 1.111 ms. A second check on
-the nearly static animation in fastest mode gave 0.178 to 0.170 ms for
-the first encode. Both checks used 51 processes per build.
+- `wtfgif` took 6.358 → 23.241 ms.
+- `wtfgif/encode` took 22.089 → 23.268 ms.
 
-On uniform noise, the selected build cut repeat time from 2.304 to 2.009 ms
-and kept every byte. On the blinking overlay, repeat time fell from 0.520
-to 0.420 ms. The file was 59.0% smaller.
+### Default mode on each input
+
+The last two inputs test compression separately. They do not affect the mean.
+The times are in milliseconds for `wtfgif/encode`.
+
+| Input | GIF bytes | First encode | Repeat |
+| --- | ---: | ---: | ---: |
+| makeemoji-real | 41,422 → 41,151 | 1.205 → 1.026 | 0.983 → 0.757 |
+| photographic | 56,267 → 56,267 | 0.984 → 0.812 | 0.830 → 0.606 |
+| pixel-art | 1,263 → 1,263 | 0.152 → 0.129 | 0.097 → 0.093 |
+| gradient | 27,744 → 27,744 | 1.481 → 1.137 | 1.121 → 0.771 |
+| noise | 126,386 → 126,386 | 1.080 → 0.774 | 0.916 → 0.585 |
+| transparency | 14,265 → 14,108 | 0.629 → 0.418 | 0.365 → 0.258 |
+| disjoint-palettes | 17,449 → 17,268 | 0.831 → 0.614 | 0.521 → 0.424 |
+| nearly-static | 1,393 → 1,393 | 0.275 → 0.234 | 0.177 → 0.153 |
+| tiny | 2,061 → 2,061 | 0.068 → 0.061 | 0.039 → 0.034 |
+| large | 613,784 → 613,784 | 9.799 → 7.953 | 9.450 → 7.543 |
+| uniform-noise | 298,129 → 298,129 | 3.120 → 1.899 | 2.241 → 1.723 |
+| blinking-overlay | 48,692 → 19,762 | 0.861 → 0.447 | 0.512 → 0.387 |
+
+### Extra tests for gradients and large images
+
+An earlier build took more time on two inputs. Each test below used 301
+groups of three fresh processes. Each group ran 3.4.0, the build at
+`0c21d45` and the final build. The table compares 3.5.0 with 3.4.0.
+
+| Mode | Input | First call | 95% interval | Repeat | 95% interval |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `wtfgif/encode`, fastest | gradient | −2.90% | −3.64% to −2.35% | −5.82% | −6.40% to −5.52% |
+| `wtfgif`, local default | large | −37.17% | −37.42% to −36.80% | −3.71% | −3.96% to −3.25% |
+
+See `gradientCheck` and `largeLocal` in the [comparison data](encoder-comparison.json).
+
+### Repeat calls on 12 repository GIFs
+
+This test used all 12 files in [test/gifs](../test/gifs). It used the
+`wtfgif/encode` module. The test decoded each file before it started
+the timer. Both versions used the same frames, delays and alpha threshold.
+After three preparation rounds, the test alternated the order for 51
+timed rounds. File sizes are sums. The last column gives the geometric
+mean of the 12 ratios of median encode times.
+
+| Mode | Total bytes in 3.4.0 | Total bytes in 3.5.0 | Repeat time |
+| --- | ---: | ---: | ---: |
+| Default | 9,554,821 | 9,549,429 | −31.61% |
+| Fastest | 18,393,449 | 18,376,108 | −33.87% |
+
+The `repositoryGifs` section of the [data](encoder-comparison.json)
+gives times in microseconds. Each pair lists 3.4.0 first. The file
+hashes identify the GIFs in this test. These files do not affect the
+ten-input averages above.
+
+### Exact color checks
+
+Two inputs took more time in an earlier build. For each input, I ran
+101 more pairs of fresh processes. In fastest mode, the first call on
+uniform noise changed from 1.492 ms to 0.777 ms. In the full package with local
+palettes, repeat time on the photographic input changed from
+0.617 ms to 0.304 ms. See `sharedNoise` and `sharedPhoto` in the comparison data.
 
 ### Fresh process with no preparation before the timer
 
-This separate test used fastest mode and one continuous RGBA buffer.
-Each entry used 21 fresh processes with the same eight MakeEmoji frames.
-The timer started before the process read the input file. It included
-import, initialization and encoding. The wall time also included process
-launch and exit. Times are medians in milliseconds.
+This test used fastest mode and one continuous RGBA buffer. Each entry
+used 21 fresh processes with the same eight MakeEmoji frames. The timer
+started before the input file read. It included import, initialization
+and encoding. Wall time also included process launch and exit.
+Times are medians in milliseconds.
 
-| Entry point | Encode, 3.4.0 → selected | Total, 3.4.0 → selected | Wall time, 3.4.0 → selected |
+| Entry point | Encode, 3.4.0 → 3.5.0 | Total, 3.4.0 → 3.5.0 | Wall time, 3.4.0 → 3.5.0 |
 | --- | ---: | ---: | ---: |
-| `wtfgif/encode` | 0.608 → 0.611 | 23.116 → 23.729 | 53.878 → 55.172 |
-| `wtfgif` | 2.036 → 0.646 | 5.503 → 24.283 | 36.856 → 54.950 |
+| `wtfgif/encode` | 0.593 → 0.571 | 21.426 → 22.787 | 50.875 → 52.212 |
+| `wtfgif` | 2.003 → 0.606 | 5.386 → 22.455 | 34.805 → 51.877 |
 
-All four outputs contained 74,914 bytes. The same test with image-q 4.0.0
-and omggif 1.0.10 took 212.469 ms, or 248.933 ms with process launch and
-exit. Its GIF contained 38,339 bytes. The `cold` section of the selected
-build data contains the samples from `scripts/bench/cold-rgba-worker.mjs`.
+In fastest mode, the MakeEmoji file size decreased from 74,914 to 74,328 bytes.
+Both package entry points gave the same file size. The same test with
+image-q 4.0.0 and omggif 1.0.10 took 202.308 ms. It took 235.301 ms with
+process launch and exit. Its GIF contained 38,339 bytes. The `cold` section
+of the [comparison data](encoder-comparison.json) contains these samples.
+
+### Additional changes after the five tests
+
+The full LZW dictionary now checks a direct table before the hash table.
+Each prefix has 16 slots. This uses 256 KiB and one extra word of reusable
+memory. When an image uses only low palette indices, its codes can start
+at a smaller width. The dictionary still resets at the same positions.
+
+Both exact color scans now use 8,192 slots to find up to 256 colors.
+This uses 30 KiB of extra memory. A synthetic animation with 256 colors
+prepares the full lookup before the first request.
+The hash uses all three color channels. The encoder checks the full color
+before it reuses an index. It writes that index directly into the buffer.
+
+The encoder writes the complete end code if the last data code increases
+the code width. In one test with 127 colors, this increased the output
+from 567 to 568 bytes. A decoder can display the image even when the
+final bit is missing. The test checks the data block itself.
+
+If the previous image clears all visible pixels, the encoder measures
+only the visible bounds of the next image. It skips the transparent fill.
+If opposite corners both change, the rectangle must span the canvas.
+The encoder can then skip the row scan.
+
+This shortcut also skipped the crop operation during initialization.
+It increased the time for the first pixel art GIF. The last sample now
+keeps its right quarter fixed. This prepares the crop and fill operations
+without an extra call. The encoder uses only synthetic data for this step.
+
+WebAssembly can grow its memory during initialization. Each new
+preparation image now uses the current memory buffer. This prepares the
+color grid code before the first request, even if the buffer changes.
+
+The encoder keeps the code count when it compares two widths for runs
+of the same color. Each run needs at least one code. If the wider codes
+cannot improve the current size even with one code per run, the encoder
+skips that count. It writes the selected width without a second search.
+
+For each run, the encoder keeps the longest available length in a local
+variable. The table stores the codes for short runs of different colors
+close together. The SIMD code writes two groups of four palette indices.
+It no longer combines them into a single 64-bit value.
+
+To find the color for each pixel, the encoder takes the high four bits
+from each RGB channel in the four-bit lookup table. One multiplication
+puts these bits in order. This works for one pixel or four pixels in
+parallel. The table and the selected colors stay the same.
+
+The first test of commit `fe1a1f2` showed a small increase in repeat
+time for a blinking overlay in fastest mode. A second test with 101
+process pairs measured an increase of 0.82%. Both compression modes
+now use the same rules for transparent margins and temporary overlays.
+For an A/B/A sequence, the middle image can restore the previous canvas.
+The last image then needs only one pixel to keep its delay. The overlay
+test in fastest mode changed from 48,692 to 19,980 bytes. Its median repeat
+time changed from 0.272 ms to 0.261 ms.
+
+The [earlier comparison](https://github.com/mpopv/wtfgif/blob/e9b6233b9b2cbe956c13c49445144ce7ebb45d95/docs/encoder-experiments.md)
+shows the results before these changes.
 
 ## Five separate tests
 
@@ -128,11 +236,11 @@ WebAssembly loader. The two selected builds include all retained changes.
 | Stop dictionary compression early | `wtfgif/encode` | +160 | 0 |
 | Frame layout | `wtfgif/encode` | +2,746 | 0 |
 | Quick startup | `wtfgif/encode` | 0 | +568 |
-| Selected build | `wtfgif/encode` | +6,854 | +278 |
-| Selected build | `wtfgif` | +17,694 | +3,455 |
+| Selected build | `wtfgif/encode` | +789 | +486 |
+| Selected build | `wtfgif` | +14,128 | +3,653 |
 
-The selected WebAssembly files contain 192,869 bytes for `wtfgif/encode`
-and 363,074 bytes for `wtfgif`. Each test records SHA-256 hashes of the
+The selected WebAssembly files contain 186,804 bytes for `wtfgif/encode`
+and 359,508 bytes for `wtfgif`. Each test records SHA-256 hashes of the
 WebAssembly and JavaScript files.
 
 ### Local palettes
@@ -210,10 +318,9 @@ Small differences can change between runs.
 
 The [separate tests](encoder-experiments.json) include the local-only
 preparation trial. In the two preparation tests, `current`, `more` and
-`most` mean 1, 16 and 64 calls. The [selected build](encoder-comparison.json)
-uses 41 processes per build on MakeEmoji and 17 on each other input for
-`wtfgif/encode`. The full package uses 25 and 11 for global palettes,
-and 31 and 15 for local palettes. Each set includes a fresh 3.4.0 reference.
+`most` mean 1, 16 and 64 calls. The [3.5.0 data](encoder-comparison.json)
+use 61 processes per build on MakeEmoji and 31 on each other input.
+Each set includes a fresh 3.4.0 reference.
 The [library comparison](../BENCHMARKS.md#speed-against-file-size) uses
 a separate run of 40 processes per configuration.
 
@@ -232,8 +339,8 @@ cat > "$work/builds.json" <<EOF
     "final": { "dist": "dist" },
     "nearest": { "dist": "dist", "options": { "mapping": "nearest" } }
   },
-  "iterations": 17,
-  "anchorIterations": 41
+  "iterations": 31,
+  "anchorIterations": 61
 }
 EOF
 node scripts/bench/compare-builds.mjs "$work/builds.json" "$work/results.json"

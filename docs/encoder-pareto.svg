@@ -4,7 +4,7 @@
 <rect width="100%" height="100%" fill="#ffffff"/>
 <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" fill="#172630">
 <text x="40" y="45" font-size="27" font-weight="700">GIF encoding time and file size</text>
-<text x="1160" y="43" font-size="14" font-weight="600" fill="#51606a" text-anchor="end">wtfgif source f10e1f8   ·   Node.js v22.23.4   ·   Apple M3 Pro</text>
+<text x="1160" y="43" font-size="14" font-weight="600" fill="#51606a" text-anchor="end">wtfgif source aeb1876   ·   Node.js v22.23.4   ·   Apple M3 Pro</text>
 <text x="40" y="74" font-size="15" fill="#51606a">MakeEmoji production sample   ·   8 frames at 128×128   ·   First encode after initialization in 40 fresh processes per configuration</text>
 <circle cx="46" cy="110" r="6" fill="#00785e"/><text x="60" y="115" font-size="14" fill="#344956">wtfgif (Rust/Wasm)</text>
 <circle cx="236" cy="110" r="6" fill="#285cc0"/><text x="250" y="115" font-size="14" fill="#344956">sharp (native libvips)</text>
@@ -12,26 +12,28 @@
 <circle cx="616" cy="110" r="6" fill="#475767"/><text x="630" y="115" font-size="14" fill="#344956">JavaScript</text>
 <path d="M760 110 h40" stroke="#b34b3f" stroke-width="2" stroke-dasharray="6 4"/><text x="812" y="115" font-size="14" fill="#b34b3f">Time and size</text>
 <path d="M966 102 l8 8 -8 8 -8 -8 Z" fill="#344956"/><text x="986" y="115" font-size="14" fill="#344956">Time, size and PSNR</text>
-<line x1="192.26" y1="144" x2="192.26" y2="805" stroke="#e3e8eb"/>
-<text x="192.26" y="826" text-anchor="middle" font-size="13" fill="#526571">0.5 ms</text>
-<line x1="285.19" y1="144" x2="285.19" y2="805" stroke="#e3e8eb"/>
-<text x="285.19" y="826" text-anchor="middle" font-size="13" fill="#526571">1 ms</text>
-<line x1="378.12" y1="144" x2="378.12" y2="805" stroke="#e3e8eb"/>
-<text x="378.12" y="826" text-anchor="middle" font-size="13" fill="#526571">2 ms</text>
-<line x1="500.96" y1="144" x2="500.96" y2="805" stroke="#e3e8eb"/>
-<text x="500.96" y="826" text-anchor="middle" font-size="13" fill="#526571">5 ms</text>
-<line x1="593.89" y1="144" x2="593.89" y2="805" stroke="#e3e8eb"/>
-<text x="593.89" y="826" text-anchor="middle" font-size="13" fill="#526571">10 ms</text>
-<line x1="686.81" y1="144" x2="686.81" y2="805" stroke="#e3e8eb"/>
-<text x="686.81" y="826" text-anchor="middle" font-size="13" fill="#526571">20 ms</text>
-<line x1="809.66" y1="144" x2="809.66" y2="805" stroke="#e3e8eb"/>
-<text x="809.66" y="826" text-anchor="middle" font-size="13" fill="#526571">50 ms</text>
-<line x1="902.58" y1="144" x2="902.58" y2="805" stroke="#e3e8eb"/>
-<text x="902.58" y="826" text-anchor="middle" font-size="13" fill="#526571">100 ms</text>
-<line x1="995.51" y1="144" x2="995.51" y2="805" stroke="#e3e8eb"/>
-<text x="995.51" y="826" text-anchor="middle" font-size="13" fill="#526571">200 ms</text>
-<line x1="1118.35" y1="144" x2="1118.35" y2="805" stroke="#e3e8eb"/>
-<text x="1118.35" y="826" text-anchor="middle" font-size="13" fill="#526571">500 ms</text>
+<line x1="88.74" y1="144" x2="88.74" y2="805" stroke="#e3e8eb"/>
+<text x="88.74" y="826" text-anchor="middle" font-size="13" fill="#526571">0.2 ms</text>
+<line x1="210.07" y1="144" x2="210.07" y2="805" stroke="#e3e8eb"/>
+<text x="210.07" y="826" text-anchor="middle" font-size="13" fill="#526571">0.5 ms</text>
+<line x1="301.85" y1="144" x2="301.85" y2="805" stroke="#e3e8eb"/>
+<text x="301.85" y="826" text-anchor="middle" font-size="13" fill="#526571">1 ms</text>
+<line x1="393.63" y1="144" x2="393.63" y2="805" stroke="#e3e8eb"/>
+<text x="393.63" y="826" text-anchor="middle" font-size="13" fill="#526571">2 ms</text>
+<line x1="514.96" y1="144" x2="514.96" y2="805" stroke="#e3e8eb"/>
+<text x="514.96" y="826" text-anchor="middle" font-size="13" fill="#526571">5 ms</text>
+<line x1="606.74" y1="144" x2="606.74" y2="805" stroke="#e3e8eb"/>
+<text x="606.74" y="826" text-anchor="middle" font-size="13" fill="#526571">10 ms</text>
+<line x1="698.52" y1="144" x2="698.52" y2="805" stroke="#e3e8eb"/>
+<text x="698.52" y="826" text-anchor="middle" font-size="13" fill="#526571">20 ms</text>
+<line x1="819.85" y1="144" x2="819.85" y2="805" stroke="#e3e8eb"/>
+<text x="819.85" y="826" text-anchor="middle" font-size="13" fill="#526571">50 ms</text>
+<line x1="911.63" y1="144" x2="911.63" y2="805" stroke="#e3e8eb"/>
+<text x="911.63" y="826" text-anchor="middle" font-size="13" fill="#526571">100 ms</text>
+<line x1="1003.41" y1="144" x2="1003.41" y2="805" stroke="#e3e8eb"/>
+<text x="1003.41" y="826" text-anchor="middle" font-size="13" fill="#526571">200 ms</text>
+<line x1="1124.74" y1="144" x2="1124.74" y2="805" stroke="#e3e8eb"/>
+<text x="1124.74" y="826" text-anchor="middle" font-size="13" fill="#526571">500 ms</text>
 <line x1="82" y1="805" x2="1160" y2="805" stroke="#e3e8eb"/>
 <text x="70" y="809" text-anchor="end" font-size="13" fill="#526571">30 KiB</text>
 <line x1="82" y1="694.83" x2="1160" y2="694.83" stroke="#e3e8eb"/>
@@ -47,119 +49,119 @@
 <line x1="82" y1="144" x2="1160" y2="144" stroke="#e3e8eb"/>
 <text x="70" y="148" text-anchor="end" font-size="13" fill="#526571">90 KiB</text>
 <text x="621" y="853" text-anchor="middle" font-size="14" fill="#344956">Median encode time (logarithmic scale)</text>
-<polyline points="236.35,329.54 322.26,329.54 322.26,692.78 979.02,692.78 979.02,714.83 1007.11,714.83 1007.11,723.03" fill="none" stroke="#b34b3f" stroke-width="2" stroke-dasharray="6 4"/>
-<line x1="1030.35" y1="325.96" x2="1035.35" y2="251.78" stroke="#285cc0" opacity="0.6" stroke-width="1.2"/>
-<line x1="958.9" y1="321.71" x2="958.9" y2="251.78" stroke="#285cc0" opacity="0.6" stroke-width="1.2"/>
-<line x1="848.9" y1="316.75" x2="848.9" y2="251.78" stroke="#8145ad" opacity="0.6" stroke-width="1.2"/>
-<line x1="821.86" y1="318.51" x2="728.35" y2="251.78" stroke="#475767" opacity="0.6" stroke-width="1.2"/>
-<line x1="710.89" y1="317.6" x2="598.35" y2="251.78" stroke="#285cc0" opacity="0.6" stroke-width="1.2"/>
-<line x1="965.09" y1="305.78" x2="970.09" y2="340.96" stroke="#8145ad" opacity="0.6" stroke-width="1.2"/>
-<line x1="946.75" y1="324.97" x2="942.09" y2="340.96" stroke="#285cc0" opacity="0.6" stroke-width="1.2"/>
-<line x1="823.3" y1="318.51" x2="812.09" y2="340.96" stroke="#475767" opacity="0.6" stroke-width="1.2"/>
-<line x1="767.39" y1="316.88" x2="682.09" y2="340.96" stroke="#285cc0" opacity="0.6" stroke-width="1.2"/>
-<line x1="236.35" y1="329.54" x2="224.35" y2="329.54" stroke="#00785e" opacity="0.6" stroke-width="1.2"/>
-<line x1="322.26" y1="692.78" x2="310.26" y2="692.78" stroke="#00785e" opacity="0.6" stroke-width="1.2"/>
-<line x1="377.47" y1="593.55" x2="389.47" y2="593.55" stroke="#00785e" opacity="0.6" stroke-width="1.2"/>
-<line x1="445.81" y1="686.64" x2="457.81" y2="679.14" stroke="#00785e" opacity="0.6" stroke-width="1.2"/>
-<line x1="782.08" y1="409.41" x2="794.08" y2="409.41" stroke="#8145ad" opacity="0.6" stroke-width="1.2"/>
-<line x1="838.67" y1="544.8" x2="850.67" y2="544.8" stroke="#8145ad" opacity="0.6" stroke-width="1.2"/>
-<line x1="966.26" y1="671.66" x2="978.26" y2="671.66" stroke="#475767" opacity="0.6" stroke-width="1.2"/>
-<line x1="979.02" y1="714.83" x2="967.02" y2="714.83" stroke="#475767" opacity="0.6" stroke-width="1.2"/>
-<line x1="1007.11" y1="723.03" x2="1019.11" y2="723.03" stroke="#475767" opacity="0.6" stroke-width="1.2"/>
-<circle cx="236.35" cy="329.54" r="9" fill="#fff" stroke="#b34b3f" stroke-width="1.6"/>
-<path d="M236.35 321.54 l8 8 -8 8 -8 -8 Z" fill="#00785e" stroke="#fff" stroke-width="1.5"/>
-<circle cx="322.26" cy="692.78" r="9" fill="#fff" stroke="#b34b3f" stroke-width="1.6"/>
-<path d="M322.26 684.78 l8 8 -8 8 -8 -8 Z" fill="#00785e" stroke="#fff" stroke-width="1.5"/>
-<path d="M377.47 585.55 l8 8 -8 8 -8 -8 Z" fill="#00785e" stroke="#fff" stroke-width="1.5"/>
-<path d="M445.81 678.64 l8 8 -8 8 -8 -8 Z" fill="#00785e" stroke="#fff" stroke-width="1.5"/>
-<path d="M710.89 309.6 l8 8 -8 8 -8 -8 Z" fill="#285cc0" stroke="#fff" stroke-width="1.5"/>
-<path d="M767.39 308.88 l8 8 -8 8 -8 -8 Z" fill="#285cc0" stroke="#fff" stroke-width="1.5"/>
-<path d="M782.08 401.41 l8 8 -8 8 -8 -8 Z" fill="#8145ad" stroke="#fff" stroke-width="1.5"/>
-<circle cx="821.86" cy="318.51" r="5" fill="#475767" stroke="#fff" stroke-width="1.5"/>
-<circle cx="823.3" cy="318.51" r="5" fill="#475767" stroke="#fff" stroke-width="1.5"/>
-<circle cx="838.67" cy="544.8" r="5" fill="#8145ad" stroke="#fff" stroke-width="1.5"/>
-<circle cx="848.9" cy="316.75" r="5" fill="#8145ad" stroke="#fff" stroke-width="1.5"/>
-<path d="M946.75 316.97 l8 8 -8 8 -8 -8 Z" fill="#285cc0" stroke="#fff" stroke-width="1.5"/>
-<circle cx="958.9" cy="321.71" r="5" fill="#285cc0" stroke="#fff" stroke-width="1.5"/>
-<circle cx="965.09" cy="305.78" r="5" fill="#8145ad" stroke="#fff" stroke-width="1.5"/>
-<circle cx="966.26" cy="671.66" r="5" fill="#475767" stroke="#fff" stroke-width="1.5"/>
-<circle cx="979.02" cy="714.83" r="9" fill="#fff" stroke="#b34b3f" stroke-width="1.6"/>
-<path d="M979.02 706.83 l8 8 -8 8 -8 -8 Z" fill="#475767" stroke="#fff" stroke-width="1.5"/>
-<circle cx="1007.11" cy="723.03" r="9" fill="#fff" stroke="#b34b3f" stroke-width="1.6"/>
-<path d="M1007.11 715.03 l8 8 -8 8 -8 -8 Z" fill="#475767" stroke="#fff" stroke-width="1.5"/>
-<path d="M1030.35 317.96 l8 8 -8 8 -8 -8 Z" fill="#285cc0" stroke="#fff" stroke-width="1.5"/>
-<rect x="1023.35" y="194.78" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="1028.35" y="210.78" font-size="14" font-weight="700" fill="#285cc0">sharp effort 10</text>
-<text x="1028.35" y="227.78" font-size="13" fill="#344956">259.3 ms · 73.5 KiB</text>
-<text x="1028.35" y="243.78" font-size="13" fill="#51606a">41.81 dB PSNR</text>
-<rect x="893.35" y="194.78" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="898.35" y="210.78" font-size="14" font-weight="700" fill="#285cc0">sharp defaults</text>
-<text x="898.35" y="227.78" font-size="13" fill="#344956">152.2 ms · 73.9 KiB</text>
-<text x="898.35" y="243.78" font-size="13" fill="#51606a">41.79 dB PSNR</text>
-<rect x="744.35" y="194.78" width="145" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="749.35" y="210.78" font-size="14" font-weight="700" fill="#8145ad">wasm-vips effort 1</text>
-<text x="749.35" y="227.78" font-size="13" fill="#344956">67.0 ms · 74.3 KiB</text>
-<text x="749.35" y="243.78" font-size="13" fill="#51606a">40.83 dB PSNR</text>
-<rect x="614.35" y="194.78" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="619.35" y="210.78" font-size="14" font-weight="700" fill="#475767">gifencoder</text>
-<text x="619.35" y="227.78" font-size="13" fill="#344956">54.8 ms · 74.2 KiB</text>
-<text x="619.35" y="243.78" font-size="13" fill="#51606a">31.48 dB PSNR</text>
-<rect x="484.35" y="194.78" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="489.35" y="210.78" font-size="14" font-weight="700" fill="#285cc0">sharp effort 1</text>
-<text x="489.35" y="227.78" font-size="13" fill="#344956">23.9 ms · 74.2 KiB</text>
-<text x="489.35" y="243.78" font-size="13" fill="#51606a">40.80 dB PSNR</text>
-<rect x="958.09" y="340.96" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="963.09" y="356.96" font-size="14" font-weight="700" fill="#8145ad">gifski-wasm</text>
-<text x="963.09" y="373.96" font-size="13" fill="#344956">159.4 ms · 75.3 KiB</text>
-<text x="963.09" y="389.96" font-size="13" fill="#51606a">40.40 dB PSNR</text>
-<rect x="828.09" y="340.96" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="833.09" y="356.96" font-size="14" font-weight="700" fill="#285cc0">sharp effort 7</text>
-<text x="833.09" y="373.96" font-size="13" fill="#344956">139.0 ms · 73.6 KiB</text>
-<text x="833.09" y="389.96" font-size="13" fill="#51606a">41.80 dB PSNR</text>
-<rect x="698.09" y="340.96" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="703.09" y="356.96" font-size="14" font-weight="700" fill="#475767">gif-encoder-2</text>
-<text x="703.09" y="373.96" font-size="13" fill="#344956">55.4 ms · 74.2 KiB</text>
-<text x="703.09" y="389.96" font-size="13" fill="#51606a">31.48 dB PSNR</text>
-<rect x="568.09" y="340.96" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="573.09" y="356.96" font-size="14" font-weight="700" fill="#285cc0">sharp effort 4</text>
-<text x="573.09" y="373.96" font-size="13" fill="#344956">36.5 ms · 74.3 KiB</text>
-<text x="573.09" y="389.96" font-size="13" fill="#51606a">41.25 dB PSNR</text>
-<rect x="98.35" y="301.04" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="103.35" y="317.04" font-size="14" font-weight="700" fill="#00785e">wtfgif fastest</text>
-<text x="103.35" y="334.04" font-size="13" fill="#344956">0.695 ms · 73.2 KiB</text>
-<text x="103.35" y="350.04" font-size="13" fill="#51606a">34.12 dB PSNR</text>
-<rect x="184.26" y="664.28" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="189.26" y="680.28" font-size="14" font-weight="700" fill="#00785e">wtfgif smallest</text>
-<text x="189.26" y="697.28" font-size="13" fill="#344956">1.319 ms · 40.2 KiB</text>
-<text x="189.26" y="713.28" font-size="13" fill="#51606a">34.12 dB PSNR</text>
-<rect x="389.47" y="565.05" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="394.47" y="581.05" font-size="14" font-weight="700" fill="#00785e">wtfgif local</text>
-<text x="394.47" y="598.05" font-size="13" fill="#344956">1.990 ms · 49.2 KiB</text>
-<text x="394.47" y="614.05" font-size="13" fill="#51606a">38.28 dB PSNR</text>
-<rect x="457.81" y="622.14" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="462.81" y="638.14" font-size="14" font-weight="700" fill="#00785e">wtfgif nearest</text>
-<text x="462.81" y="655.14" font-size="13" fill="#344956">3.314 ms · 40.7 KiB</text>
-<text x="462.81" y="671.14" font-size="13" fill="#51606a">34.63 dB PSNR</text>
-<rect x="794.08" y="404.91" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="799.08" y="420.91" font-size="14" font-weight="700" fill="#8145ad">magick-wasm</text>
-<text x="799.08" y="437.91" font-size="13" fill="#344956">40.7 ms · 65.9 KiB</text>
-<text x="799.08" y="453.91" font-size="13" fill="#51606a">40.18 dB PSNR</text>
-<rect x="850.67" y="516.3" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="855.67" y="532.3" font-size="14" font-weight="700" fill="#8145ad">ffmpeg.wasm</text>
-<text x="855.67" y="549.3" font-size="13" fill="#344956">62.1 ms · 53.6 KiB</text>
-<text x="855.67" y="565.3" font-size="13" fill="#51606a">32.13 dB PSNR</text>
-<rect x="978.26" y="631.16" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="983.26" y="647.16" font-size="14" font-weight="700" fill="#475767">modern-gif</text>
-<text x="983.26" y="664.16" font-size="13" fill="#344956">160.8 ms · 42.1 KiB</text>
-<text x="983.26" y="680.16" font-size="13" fill="#51606a">32.65 dB PSNR</text>
-<rect x="841.02" y="698.33" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="846.02" y="714.33" font-size="14" font-weight="700" fill="#475767">gifenc</text>
-<text x="846.02" y="731.33" font-size="13" fill="#344956">176.8 ms · 38.2 KiB</text>
-<text x="846.02" y="747.33" font-size="13" fill="#51606a">34.54 dB PSNR</text>
-<rect x="1019.11" y="694.53" width="130" height="57" fill="#fff" fill-opacity="0.95"/>
-<text x="1024.11" y="710.53" font-size="14" font-weight="700" fill="#475767">image-q + omggif</text>
-<text x="1024.11" y="727.53" font-size="13" fill="#344956">218.1 ms · 37.4 KiB</text>
-<text x="1024.11" y="743.53" font-size="13" fill="#51606a">31.47 dB PSNR</text>
+<polyline points="234.45,335.84 309.2,335.84 309.2,692.78 979.25,692.78 979.25,714.83 1008.42,714.83 1008.42,723.03" fill="none" stroke="#b34b3f" stroke-width="2" stroke-dasharray="6 4"/>
+<line x1="1031.95" y1="325.96" x2="1036.95" y2="251.78" stroke="#285cc0" opacity="0.6" stroke-width="1.2"/>
+<line x1="961.7" y1="321.71" x2="961.7" y2="251.78" stroke="#285cc0" opacity="0.6" stroke-width="1.2"/>
+<line x1="841.43" y1="316.75" x2="841.43" y2="251.78" stroke="#8145ad" opacity="0.6" stroke-width="1.2"/>
+<line x1="826.94" y1="318.51" x2="729.95" y2="251.78" stroke="#475767" opacity="0.6" stroke-width="1.2"/>
+<line x1="714.68" y1="317.6" x2="599.95" y2="251.78" stroke="#285cc0" opacity="0.6" stroke-width="1.2"/>
+<line x1="971.21" y1="305.78" x2="976.21" y2="340.96" stroke="#8145ad" opacity="0.6" stroke-width="1.2"/>
+<line x1="949.29" y1="324.97" x2="948.21" y2="340.96" stroke="#285cc0" opacity="0.6" stroke-width="1.2"/>
+<line x1="829.36" y1="318.51" x2="818.21" y2="340.96" stroke="#475767" opacity="0.6" stroke-width="1.2"/>
+<line x1="770.55" y1="316.88" x2="688.21" y2="340.96" stroke="#285cc0" opacity="0.6" stroke-width="1.2"/>
+<line x1="234.45" y1="335.84" x2="222.45" y2="335.84" stroke="#00785e" opacity="0.6" stroke-width="1.2"/>
+<line x1="309.2" y1="692.78" x2="297.2" y2="692.78" stroke="#00785e" opacity="0.6" stroke-width="1.2"/>
+<line x1="366.34" y1="593.55" x2="378.34" y2="593.55" stroke="#00785e" opacity="0.6" stroke-width="1.2"/>
+<line x1="450.78" y1="686.64" x2="462.78" y2="679.14" stroke="#00785e" opacity="0.6" stroke-width="1.2"/>
+<line x1="786.29" y1="409.41" x2="798.29" y2="409.41" stroke="#8145ad" opacity="0.6" stroke-width="1.2"/>
+<line x1="845.06" y1="544.8" x2="857.06" y2="544.8" stroke="#8145ad" opacity="0.6" stroke-width="1.2"/>
+<line x1="965.88" y1="671.66" x2="977.88" y2="671.66" stroke="#475767" opacity="0.6" stroke-width="1.2"/>
+<line x1="979.25" y1="714.83" x2="967.25" y2="714.83" stroke="#475767" opacity="0.6" stroke-width="1.2"/>
+<line x1="1008.42" y1="723.03" x2="1020.42" y2="723.03" stroke="#475767" opacity="0.6" stroke-width="1.2"/>
+<circle cx="234.45" cy="335.84" r="9" fill="#fff" stroke="#b34b3f" stroke-width="1.6"/>
+<path d="M234.45 327.84 l8 8 -8 8 -8 -8 Z" fill="#00785e" stroke="#fff" stroke-width="1.5"/>
+<circle cx="309.2" cy="692.78" r="9" fill="#fff" stroke="#b34b3f" stroke-width="1.6"/>
+<path d="M309.2 684.78 l8 8 -8 8 -8 -8 Z" fill="#00785e" stroke="#fff" stroke-width="1.5"/>
+<path d="M366.34 585.55 l8 8 -8 8 -8 -8 Z" fill="#00785e" stroke="#fff" stroke-width="1.5"/>
+<path d="M450.78 678.64 l8 8 -8 8 -8 -8 Z" fill="#00785e" stroke="#fff" stroke-width="1.5"/>
+<path d="M714.68 309.6 l8 8 -8 8 -8 -8 Z" fill="#285cc0" stroke="#fff" stroke-width="1.5"/>
+<path d="M770.55 308.88 l8 8 -8 8 -8 -8 Z" fill="#285cc0" stroke="#fff" stroke-width="1.5"/>
+<path d="M786.29 401.41 l8 8 -8 8 -8 -8 Z" fill="#8145ad" stroke="#fff" stroke-width="1.5"/>
+<circle cx="826.94" cy="318.51" r="5" fill="#475767" stroke="#fff" stroke-width="1.5"/>
+<circle cx="829.36" cy="318.51" r="5" fill="#475767" stroke="#fff" stroke-width="1.5"/>
+<circle cx="841.43" cy="316.75" r="5" fill="#8145ad" stroke="#fff" stroke-width="1.5"/>
+<circle cx="845.06" cy="544.8" r="5" fill="#8145ad" stroke="#fff" stroke-width="1.5"/>
+<path d="M949.29 316.97 l8 8 -8 8 -8 -8 Z" fill="#285cc0" stroke="#fff" stroke-width="1.5"/>
+<circle cx="961.7" cy="321.71" r="5" fill="#285cc0" stroke="#fff" stroke-width="1.5"/>
+<circle cx="965.88" cy="671.66" r="5" fill="#475767" stroke="#fff" stroke-width="1.5"/>
+<circle cx="971.21" cy="305.78" r="5" fill="#8145ad" stroke="#fff" stroke-width="1.5"/>
+<circle cx="979.25" cy="714.83" r="9" fill="#fff" stroke="#b34b3f" stroke-width="1.6"/>
+<path d="M979.25 706.83 l8 8 -8 8 -8 -8 Z" fill="#475767" stroke="#fff" stroke-width="1.5"/>
+<circle cx="1008.42" cy="723.03" r="9" fill="#fff" stroke="#b34b3f" stroke-width="1.6"/>
+<path d="M1008.42 715.03 l8 8 -8 8 -8 -8 Z" fill="#475767" stroke="#fff" stroke-width="1.5"/>
+<path d="M1031.95 317.96 l8 8 -8 8 -8 -8 Z" fill="#285cc0" stroke="#fff" stroke-width="1.5"/>
+<rect x="1024.95" y="194.78" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="1029.95" y="210.78" font-size="14" font-weight="700" fill="#285cc0">sharp effort 10</text>
+<text x="1029.95" y="227.78" font-size="13" fill="#344956">248.1 ms · 73.5 KiB</text>
+<text x="1029.95" y="243.78" font-size="13" fill="#51606a">41.81 dB PSNR</text>
+<rect x="894.95" y="194.78" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="899.95" y="210.78" font-size="14" font-weight="700" fill="#285cc0">sharp defaults</text>
+<text x="899.95" y="227.78" font-size="13" fill="#344956">146.0 ms · 73.9 KiB</text>
+<text x="899.95" y="243.78" font-size="13" fill="#51606a">41.79 dB PSNR</text>
+<rect x="745.95" y="194.78" width="145" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="750.95" y="210.78" font-size="14" font-weight="700" fill="#8145ad">wasm-vips effort 1</text>
+<text x="750.95" y="227.78" font-size="13" fill="#344956">58.9 ms · 74.3 KiB</text>
+<text x="750.95" y="243.78" font-size="13" fill="#51606a">40.83 dB PSNR</text>
+<rect x="615.95" y="194.78" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="620.95" y="210.78" font-size="14" font-weight="700" fill="#475767">gifencoder</text>
+<text x="620.95" y="227.78" font-size="13" fill="#344956">52.8 ms · 74.2 KiB</text>
+<text x="620.95" y="243.78" font-size="13" fill="#51606a">31.48 dB PSNR</text>
+<rect x="485.95" y="194.78" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="490.95" y="210.78" font-size="14" font-weight="700" fill="#285cc0">sharp effort 1</text>
+<text x="490.95" y="227.78" font-size="13" fill="#344956">22.6 ms · 74.2 KiB</text>
+<text x="490.95" y="243.78" font-size="13" fill="#51606a">40.80 dB PSNR</text>
+<rect x="964.21" y="340.96" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="969.21" y="356.96" font-size="14" font-weight="700" fill="#8145ad">gifski-wasm</text>
+<text x="969.21" y="373.96" font-size="13" fill="#344956">156.8 ms · 75.3 KiB</text>
+<text x="969.21" y="389.96" font-size="13" fill="#51606a">40.40 dB PSNR</text>
+<rect x="834.21" y="340.96" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="839.21" y="356.96" font-size="14" font-weight="700" fill="#285cc0">sharp effort 7</text>
+<text x="839.21" y="373.96" font-size="13" fill="#344956">132.9 ms · 73.6 KiB</text>
+<text x="839.21" y="389.96" font-size="13" fill="#51606a">41.80 dB PSNR</text>
+<rect x="704.21" y="340.96" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="709.21" y="356.96" font-size="14" font-weight="700" fill="#475767">gif-encoder-2</text>
+<text x="709.21" y="373.96" font-size="13" fill="#344956">53.7 ms · 74.2 KiB</text>
+<text x="709.21" y="389.96" font-size="13" fill="#51606a">31.48 dB PSNR</text>
+<rect x="574.21" y="340.96" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="579.21" y="356.96" font-size="14" font-weight="700" fill="#285cc0">sharp effort 4</text>
+<text x="579.21" y="373.96" font-size="13" fill="#344956">34.5 ms · 74.3 KiB</text>
+<text x="579.21" y="389.96" font-size="13" fill="#51606a">41.25 dB PSNR</text>
+<rect x="96.45" y="307.34" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="101.45" y="323.34" font-size="14" font-weight="700" fill="#00785e">wtfgif fastest</text>
+<text x="101.45" y="340.34" font-size="13" fill="#344956">0.601 ms · 72.6 KiB</text>
+<text x="101.45" y="356.34" font-size="13" fill="#51606a">34.12 dB PSNR</text>
+<rect x="171.2" y="664.28" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="176.2" y="680.28" font-size="14" font-weight="700" fill="#00785e">wtfgif smallest</text>
+<text x="176.2" y="697.28" font-size="13" fill="#344956">1.057 ms · 40.2 KiB</text>
+<text x="176.2" y="713.28" font-size="13" fill="#51606a">34.12 dB PSNR</text>
+<rect x="378.34" y="565.05" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="383.34" y="581.05" font-size="14" font-weight="700" fill="#00785e">wtfgif local</text>
+<text x="383.34" y="598.05" font-size="13" fill="#344956">1.628 ms · 49.2 KiB</text>
+<text x="383.34" y="614.05" font-size="13" fill="#51606a">38.28 dB PSNR</text>
+<rect x="462.78" y="622.14" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="467.78" y="638.14" font-size="14" font-weight="700" fill="#00785e">wtfgif nearest</text>
+<text x="467.78" y="655.14" font-size="13" fill="#344956">3.079 ms · 40.7 KiB</text>
+<text x="467.78" y="671.14" font-size="13" fill="#51606a">34.63 dB PSNR</text>
+<rect x="798.29" y="404.91" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="803.29" y="420.91" font-size="14" font-weight="700" fill="#8145ad">magick-wasm</text>
+<text x="803.29" y="437.91" font-size="13" fill="#344956">38.8 ms · 65.9 KiB</text>
+<text x="803.29" y="453.91" font-size="13" fill="#51606a">40.18 dB PSNR</text>
+<rect x="857.06" y="516.3" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="862.06" y="532.3" font-size="14" font-weight="700" fill="#8145ad">ffmpeg.wasm</text>
+<text x="862.06" y="549.3" font-size="13" fill="#344956">60.5 ms · 53.6 KiB</text>
+<text x="862.06" y="565.3" font-size="13" fill="#51606a">32.13 dB PSNR</text>
+<rect x="977.88" y="631.16" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="982.88" y="647.16" font-size="14" font-weight="700" fill="#475767">modern-gif</text>
+<text x="982.88" y="664.16" font-size="13" fill="#344956">150.6 ms · 42.1 KiB</text>
+<text x="982.88" y="680.16" font-size="13" fill="#51606a">32.65 dB PSNR</text>
+<rect x="841.25" y="698.33" width="126" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="846.25" y="714.33" font-size="14" font-weight="700" fill="#475767">gifenc</text>
+<text x="846.25" y="731.33" font-size="13" fill="#344956">166.6 ms · 38.2 KiB</text>
+<text x="846.25" y="747.33" font-size="13" fill="#51606a">34.54 dB PSNR</text>
+<rect x="1020.42" y="694.53" width="130" height="57" fill="#fff" fill-opacity="0.95"/>
+<text x="1025.42" y="710.53" font-size="14" font-weight="700" fill="#475767">image-q + omggif</text>
+<text x="1025.42" y="727.53" font-size="13" fill="#344956">207.7 ms · 37.4 KiB</text>
+<text x="1025.42" y="743.53" font-size="13" fill="#51606a">31.47 dB PSNR</text>
 <line x1="40" y1="876" x2="1160" y2="876" stroke="#d6e0e5"/>
 <text x="40" y="902" font-size="14" font-weight="600" fill="#b34b3f">The dashed line marks the Pareto frontier for time and file size. Smaller files are lower. Faster encoders are farther left.</text>
 <text x="40" y="926" font-size="14" fill="#344956">Diamonds mark the frontier for time, size and RGB PSNR among outputs with exact transparency, loop count and frame delays.</text>
