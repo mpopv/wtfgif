@@ -17,6 +17,8 @@ All notable changes to wtfgif are documented here.
   when a rectangle uses only the low indices of its palette.
 - Check for pixel changes and transparency in the same row scan.
   Compare groups of indexed pixels even when rows start at odd offsets.
+  Stop the loop check at the first required clear when the last image
+  already covers all visible pixels.
 - Use a separate dictionary loop when all indices are in the range 0 to 15.
   Each possible index has its own slot for a given prefix.
 - Combine the color sums of adjacent pixels when both use the same

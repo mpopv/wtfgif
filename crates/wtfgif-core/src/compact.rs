@@ -659,12 +659,16 @@ fn plan_frames(
     // Decoders that keep the canvas when an animation repeats draw frame 0
     // over the last frame, so the last frame clears what frame 0 does not show.
     let last = frame_count - 1;
-    if let Some(clears) = transparent_index
-        .and_then(|index| changed_and_cleared(frame(last), frame(0), width, index, None).1)
-    {
+    if let Some(index) = transparent_index {
         let plan = &mut plans[last];
-        plan.disposal = 2;
-        plan.rect = plan.rect.union(clears);
+        // On a blank canvas, all opaque pixels lie inside the last
+        // image. Stop at the first pixel that needs to be cleared.
+        let fixed = (!plan.delta).then_some(plan.rect);
+        let (_, clears) = changed_and_cleared(frame(last), frame(0), width, index, fixed);
+        if let Some(clears) = clears {
+            plan.disposal = 2;
+            plan.rect = plan.rect.union(clears);
+        }
     }
 }
 
@@ -2183,6 +2187,63 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn loop_clear_bounds_account_for_the_last_canvas() {
+        let mut plans = Vec::new();
+        let mut first = [3u8; 51];
+        let mut last = first;
+        first[0] = 0;
+        last[20] = 1;
+        last[50] = 2;
+
+        // Frame zero clears the canvas. All opaque pixels are inside
+        // the last image, even when the image covers part of a row.
+        for clear in [true, false] {
+            if !clear {
+                first[20] = 0;
+                first[50] = 0;
+            }
+            plan_frames(
+                &mut plans,
+                &[first, last].concat(),
+                17,
+                3,
+                2,
+                Some(3),
+                false,
+            );
+            assert!(!plans[1].delta);
+            assert_eq!(plans[1].disposal, if clear { 2 } else { 1 });
+            assert_eq!(
+                plans[1].rect,
+                Rect {
+                    left: 3,
+                    right: 16,
+                    top: 1,
+                    bottom: 2
+                }
+            );
+        }
+
+        // The last image changes one pixel. It must also clear the two
+        // pixels from the preceding image before the loop repeats.
+        let blank = [3u8; 51];
+        let mut update = last;
+        update[27] = 1;
+        plan_frames(
+            &mut plans,
+            &[blank, last, update].concat(),
+            17,
+            3,
+            3,
+            Some(3),
+            false,
+        );
+        assert!(plans[2].delta);
+        assert_eq!(plans[2].disposal, 2);
+        assert_eq!(plans[2].rect, plans[1].rect);
     }
 
     #[test]
