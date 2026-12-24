@@ -66,6 +66,9 @@ describe("WebAssembly runtime integration", () => {
 	});
 
 	test("prepares global and local compression once per module", () => {
+		const full = vi.fn(
+			fakeCoreModule.encode_rgba_quality_gif_constant_delay_scratch_from_input,
+		);
 		const global = vi.fn(
 			fakeCoreModule.encode_rgba_quality_low_res_constant_delay_scratch_from_input,
 		);
@@ -73,22 +76,32 @@ describe("WebAssembly runtime integration", () => {
 			fakeCoreModule.encode_rgba_gif_advanced_scratch_from_input,
 		);
 		const module = createFakeWasmCoreModule({
+			encode_rgba_quality_gif_constant_delay_scratch_from_input: full,
 			encode_rgba_quality_low_res_constant_delay_scratch_from_input: global,
 			encode_rgba_gif_advanced_scratch_from_input: encode,
 		});
 		try {
 			wtfgif.setWasmCoreModule(module);
+			const fullCalls = full.mock.calls.length;
 			const globalCalls = global.mock.calls.length;
-			expect(globalCalls).toBeGreaterThan(0);
+			// The last two flags select dictionary compression and nearest mapping.
+			expect(
+				full.mock.calls.some((args) => args[0] > 4_000_000 && args[8]),
+			).toBe(true);
+			expect(global.mock.calls.some((args) => args[0] > 0 && args[9])).toBe(
+				true,
+			);
 			const calls = encode.mock.calls.length;
 			expect(new Set(encode.mock.calls.map((args) => args[10]))).toEqual(
 				new Set([1, 2]),
 			);
 			wtfgif.setWasmCoreModule(module);
+			expect(full).toHaveBeenCalledTimes(fullCalls);
 			expect(global).toHaveBeenCalledTimes(globalCalls);
 			expect(encode).toHaveBeenCalledTimes(calls);
 			wtfgif.cleanupWasm();
 			wtfgif.setWasmCoreModule(module);
+			expect(full).toHaveBeenCalledTimes(2 * fullCalls);
 			expect(global).toHaveBeenCalledTimes(2 * globalCalls);
 			expect(encode).toHaveBeenCalledTimes(2 * calls);
 		} finally {
@@ -119,7 +132,7 @@ describe("WebAssembly runtime integration", () => {
 		expect(images(true)).toEqual(expected);
 	});
 
-	test("prepares a cropped change on an opaque canvas", () => {
+	test("prepares dictionary compression for a cropped change on an opaque canvas", () => {
 		const memory = new WebAssembly.Memory({ initial: 64 });
 		let cropped = false;
 		const module = createFakeWasmCoreModule({
@@ -129,8 +142,13 @@ describe("WebAssembly runtime integration", () => {
 				width,
 				height,
 				count,
+				_delay,
+				_loop,
+				_threshold,
+				_independent,
+				smallest,
 			) => {
-				if (count < 2 || cropped) return 0;
+				if (!smallest || count < 2 || cropped) return 0;
 				const area = width * height;
 				const pixels = new Uint32Array(memory.buffer, 0, area * 2);
 				if (!pixels.every((color) => color >>> 24 === 255)) return 0;

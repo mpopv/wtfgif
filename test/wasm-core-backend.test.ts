@@ -312,6 +312,46 @@ describe("Rust/Wasm core decode backend", () => {
 		},
 	);
 
+	maybeTest("adds both colors of each pixel pair to the histogram", () => {
+		// Each of two bins contains all 512 combinations of offsets 0 to 7.
+		// The mean offset in each channel is 3.5 and rounds up to 4.
+		const block = new Uint8Array(4096 * 4);
+		const expected = new Uint8Array(block.length);
+		for (let i = 0; i < 4096; i++) {
+			// Some pairs share a bin. Others use different bins.
+			const second = i % 8 >= 3 && i % 8 < 7;
+			const r = second ? 192 : 32;
+			const g = second ? 240 : 96;
+			const b = second ? 32 : 192;
+			block.set(
+				[r + ((i >> 3) & 7), g + ((i >> 6) & 7), b + ((i >> 9) & 7), 255],
+				i * 4,
+			);
+			expected.set([r + 4, g + 4, b + 4, 255], i * 4);
+		}
+		for (const [width, height] of [
+			[64, 64],
+			[1000, 1024],
+		] as const) {
+			const frames = new Uint8Array(width * height * 4);
+			for (let at = 0; at < frames.length; at += block.length) {
+				frames.set(block, at);
+			}
+			const gif = encodeRgbaGifFrames({
+				width,
+				height,
+				frames,
+				backend: "wasm",
+				quantization: "quality",
+			});
+			const pixels = new Uint8Array(frames.length);
+			new OmgGifReader(gif).decodeAndBlitFrameRGBA(0, pixels);
+			expect(pixels.every((v, i) => v === expected[i % block.length])).toBe(
+				true,
+			);
+		}
+	});
+
 	maybeTest("encodes pixel-perfect fast-mode indexed and RGBA GIFs", () => {
 		const indexedFrames = new Uint8Array([0, 1, 2, 3, 3, 2, 1, 0]);
 		const palette = [0x000000, 0xffffff, 0xff0000, 0x00ff00];

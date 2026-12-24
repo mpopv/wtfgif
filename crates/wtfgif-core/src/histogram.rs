@@ -69,11 +69,6 @@ pub(crate) fn quality_histogram_index_pair_packed<const BITS: usize>(
             | ((packed >> 6) & 0x0000_03e0_0000_03e0)
             | ((packed >> 19) & 0x0000_001f_0000_001f);
         (indices as u32 as usize, (indices >> 32) as u32 as usize)
-    } else if BITS == 4 {
-        let indices = ((packed << 4) & 0x0000_0f00_0000_0f00)
-            | ((packed >> 8) & 0x0000_00f0_0000_00f0)
-            | ((packed >> 20) & 0x0000_000f_0000_000f);
-        (indices as u32 as usize, (indices >> 32) as u32 as usize)
     } else {
         let packed0 = packed as u32;
         let packed1 = (packed >> 32) as u32;
@@ -222,27 +217,43 @@ pub(crate) fn add_quality_histogram_u32_pair<const BITS: usize>(
 }
 
 #[inline(always)]
-pub(crate) fn add_quality_histogram_u32_pair_packed<const BITS: usize>(
+fn add_quality_histogram_u32_pair_packed<const BITS: usize>(
     histogram: &mut [RgbHistogramBin32],
     packed: u64,
 ) {
-    let indices = quality_histogram_index_pair_packed::<BITS>(packed);
-    add_quality_histogram_u32_pair_packed_indexed::<BITS>(histogram, packed, indices);
-}
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        use core::arch::wasm32::{
+            u16x8_extend_low_u8x16, u32x4_add, u32x4_extend_high_u16x8, u32x4_extend_low_u16x8,
+            u64x2_splat, v128_load, v128_store,
+        };
+        // Put the count before the RGB values, then extend the eight
+        // bytes to two vectors of four 32-bit increments.
+        let both = u16x8_extend_low_u8x16(u64x2_splat(
+            ((packed << 8) & 0xffff_ff00_ffff_ff00) | 0x0000_0001_0000_0001,
+        ));
+        let one = u32x4_extend_low_u16x8(both);
+        let two = u32x4_extend_high_u16x8(both);
 
-#[inline(always)]
-pub(crate) fn add_quality_histogram_u32_pair_packed_indexed<const BITS: usize>(
-    histogram: &mut [RgbHistogramBin32],
-    packed: u64,
-    indices: (usize, usize),
-) {
-    add_quality_histogram_u32_pair_indexed::<BITS>(
-        histogram,
-        packed as u32,
-        (packed >> 32) as u32,
-        indices.0,
-        indices.1,
-    );
+        let (first, second) = quality_histogram_index_pair_packed::<BITS>(packed);
+        // SAFETY: Each index selects one bin in this histogram.
+        // If both colors select the same bin, add both in one store.
+        unsafe {
+            let first = histogram.as_mut_ptr().add(first).cast();
+            let second = histogram.as_mut_ptr().add(second).cast();
+            if first == second {
+                v128_store(first, u32x4_add(v128_load(first), u32x4_add(one, two)));
+                return;
+            }
+
+            v128_store(first, u32x4_add(v128_load(first), one));
+            v128_store(second, u32x4_add(v128_load(second), two));
+        }
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+    {
+        add_quality_histogram_u32_pair::<BITS>(histogram, packed as u32, (packed >> 32) as u32);
+    }
 }
 
 #[inline(always)]
@@ -317,18 +328,20 @@ pub(crate) fn accumulate_quality_histogram_u32_bits_remaining_mixed_transparent_
     start_offset: usize,
     alpha_threshold: u8,
 ) -> bool {
-    use core::arch::wasm32::{i32x4_bitmask, u32x4_lt, u32x4_shr, u32x4_splat, v128_load};
+    use core::arch::wasm32::{
+        i32x4_all_true, u32x4_lt, u32x4_max, u32x4_min, u32x4_splat, v128_any_true, v128_load,
+    };
 
     let rgba_pointer = rgba_stream.as_ptr();
-    let threshold_vector = u32x4_splat(u32::from(alpha_threshold));
+    // Alpha is the high byte in each unsigned lane. The maximum tests
+    // for eight transparent pixels. The minimum tests for eight opaque pixels.
+    let threshold_vector = u32x4_splat(u32::from(alpha_threshold) << 24);
     let mut has_transparent_pixels = false;
     let mut offset = start_offset;
     while offset + 32 <= rgba_stream.len() {
         let pixels03 = unsafe { v128_load(rgba_pointer.add(offset).cast()) };
         let pixels47 = unsafe { v128_load(rgba_pointer.add(offset + 16).cast()) };
-        let transparent03 = i32x4_bitmask(u32x4_lt(u32x4_shr(pixels03, 24), threshold_vector));
-        let transparent47 = i32x4_bitmask(u32x4_lt(u32x4_shr(pixels47, 24), threshold_vector));
-        if transparent03 == 0b1111 && transparent47 == 0b1111 {
+        if i32x4_all_true(u32x4_lt(u32x4_max(pixels03, pixels47), threshold_vector)) {
             has_transparent_pixels = true;
             offset += 32;
             continue;
@@ -337,7 +350,7 @@ pub(crate) fn accumulate_quality_histogram_u32_bits_remaining_mixed_transparent_
         let (packed2, packed3) = unsafe { read_rgba_pair(rgba_pointer, offset + 8) };
         let (packed4, packed5) = unsafe { read_rgba_pair(rgba_pointer, offset + 16) };
         let (packed6, packed7) = unsafe { read_rgba_pair(rgba_pointer, offset + 24) };
-        if transparent03 == 0 && transparent47 == 0 {
+        if !v128_any_true(u32x4_lt(u32x4_min(pixels03, pixels47), threshold_vector)) {
             add_quality_histogram_u32_pair::<BITS>(histogram, packed0, packed1);
             add_quality_histogram_u32_pair::<BITS>(histogram, packed2, packed3);
             add_quality_histogram_u32_pair::<BITS>(histogram, packed4, packed5);
@@ -642,56 +655,38 @@ pub(crate) fn accumulate_quality_histogram_u32_bits_remaining_opaque<
 ) -> bool {
     let rgba_pointer = rgba_stream.as_ptr();
     const ALPHA_MASK: u64 = 0xff00_0000_ff00_0000;
-    let mut all_alpha_255 = true;
+    // Keep only the alpha bits. Each fully opaque pixel leaves them set.
+    let mut alpha = ALPHA_MASK;
     let mut offset = start_offset;
-    while offset + 64 <= rgba_stream.len() {
-        let packed01 =
+    while offset + 32 <= rgba_stream.len() {
+        // SAFETY: The loop checks the complete group before the first load.
+        let pair0 =
             u64::from_le(unsafe { std::ptr::read_unaligned(rgba_pointer.add(offset).cast()) });
-        let packed23 =
+        let pair1 =
             u64::from_le(unsafe { std::ptr::read_unaligned(rgba_pointer.add(offset + 8).cast()) });
-        let packed45 =
+        let pair2 =
             u64::from_le(unsafe { std::ptr::read_unaligned(rgba_pointer.add(offset + 16).cast()) });
-        let packed67 =
+        let pair3 =
             u64::from_le(unsafe { std::ptr::read_unaligned(rgba_pointer.add(offset + 24).cast()) });
-        add_quality_histogram_u32_pair_packed::<BITS>(histogram, packed01);
-        add_quality_histogram_u32_pair_packed::<BITS>(histogram, packed23);
-        add_quality_histogram_u32_pair_packed::<BITS>(histogram, packed45);
-        add_quality_histogram_u32_pair_packed::<BITS>(histogram, packed67);
-        let packed89 =
-            u64::from_le(unsafe { std::ptr::read_unaligned(rgba_pointer.add(offset + 32).cast()) });
-        let packed1011 =
-            u64::from_le(unsafe { std::ptr::read_unaligned(rgba_pointer.add(offset + 40).cast()) });
-        let packed1213 =
-            u64::from_le(unsafe { std::ptr::read_unaligned(rgba_pointer.add(offset + 48).cast()) });
-        let packed1415 =
-            u64::from_le(unsafe { std::ptr::read_unaligned(rgba_pointer.add(offset + 56).cast()) });
         if PROBE_ALPHA {
-            let combined_alpha = packed01
-                & packed23
-                & packed45
-                & packed67
-                & packed89
-                & packed1011
-                & packed1213
-                & packed1415;
-            all_alpha_255 &= combined_alpha & ALPHA_MASK == ALPHA_MASK;
+            alpha &= pair0 & pair1 & pair2 & pair3;
         }
-        add_quality_histogram_u32_pair_packed::<BITS>(histogram, packed89);
-        add_quality_histogram_u32_pair_packed::<BITS>(histogram, packed1011);
-        add_quality_histogram_u32_pair_packed::<BITS>(histogram, packed1213);
-        add_quality_histogram_u32_pair_packed::<BITS>(histogram, packed1415);
-        offset += 64;
+        add_quality_histogram_u32_pair_packed::<BITS>(histogram, pair0);
+        add_quality_histogram_u32_pair_packed::<BITS>(histogram, pair1);
+        add_quality_histogram_u32_pair_packed::<BITS>(histogram, pair2);
+        add_quality_histogram_u32_pair_packed::<BITS>(histogram, pair3);
+        offset += 32;
     }
     while offset < rgba_stream.len() {
         let packed =
             u32::from_le(unsafe { std::ptr::read_unaligned(rgba_pointer.add(offset).cast()) });
         if PROBE_ALPHA && (packed >> 24) as u8 != u8::MAX {
-            all_alpha_255 = false;
+            alpha = 0;
         }
         add_quality_histogram_u32_bits_const::<BITS>(histogram, packed);
         offset += 4;
     }
-    all_alpha_255
+    alpha == ALPHA_MASK
 }
 
 #[inline(always)]

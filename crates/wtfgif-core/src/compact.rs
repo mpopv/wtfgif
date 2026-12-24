@@ -293,6 +293,9 @@ pub(crate) fn encode_indexed_gif_compact(
         let fill_index = transparent_index
             .or_else(|| (palette_rgb.len() < color_count).then_some(palette_rgb.len() as u8));
         let mut previous: &[u8] = &[];
+        // Keep the image offsets for the two previous frames and the
+        // start of the last frame header. The delay is in that header.
+        let mut recent = [0; 3];
         for (frame_index, plan) in plans.iter().enumerate() {
             let frame = &index_stream[frame_index * frame_len..(frame_index + 1) * frame_len];
             let frame_transparent = if plan.delta {
@@ -302,13 +305,49 @@ pub(crate) fn encode_indexed_gif_compact(
             };
             let frame_start = output.len();
             plan.write_header(&mut output, delays.get(frame_index), frame_transparent);
+            // A one-pixel image must also advance the offsets.
+            let [older, last, last_frame] = recent;
+            let image_start = output.len();
+            recent = [last, image_start, frame_start];
+            if plan.rect.left == plan.rect.right && plan.rect.top == plan.rect.bottom {
+                let index = frame[plan.rect.top * usize::from(width) + plan.rect.left];
+                write_pixel(&mut output, index);
+                previous = frame;
+                continue;
+            }
             // Marking unchanged pixels with the fill index gives the run-aware
             // stream long runs, but only pays when the rectangle leaves a large
             // static area; otherwise the frame's own pixels are written.
             let fills = plan.delta
                 && fill_index.is_some()
                 && plan.rect.width() * plan.rect.height() * 4 <= frame_len * 3;
-            let image_start = output.len();
+            // Only reuse independent images and restored overlays. The
+            // rectangle, disposal and source pixels must all match. A
+            // cropped image can change back to full size during encoding.
+            if (options.independent_frames || plan.disposal == 3) && !plan.cropped_full {
+                // A restored overlay leaves the same canvas before the
+                // next overlay. The layout check already compared the
+                // background pixels inside this rectangle.
+                let end = (frame_index + 1) * frame_len;
+                let append = if options.independent_frames
+                    && frame_index > 0
+                    && same_image(index_stream, end, frame_len, frame_len)
+                {
+                    Some(last..frame_start)
+                } else if frame_index >= 2
+                    && plans[frame_index - 2] == *plan
+                    && same_image(index_stream, end, 2 * frame_len, frame_len)
+                {
+                    Some(older..last_frame)
+                } else {
+                    None
+                };
+                if let Some(bytes) = append {
+                    output.extend_from_within(bytes);
+                    previous = frame;
+                    continue;
+                }
+            }
             if options.smallest {
                 // LZW codes a frame's own pixels as well as or better than
                 // marked ones on the corpus, so it only crops.
@@ -343,8 +382,7 @@ pub(crate) fn encode_indexed_gif_compact(
                 // run-aware stream, which never exceeds a literal one. That
                 // stream spends at least one code per run of equal pixels, so
                 // it is only counted exactly when LZW is longer than that.
-                let runs = own.len() - count_equal_neighbors(own);
-                let run_floor = (runs * (usize::from(minimum_code_size) + 1)).div_ceil(8) + 2;
+                let run_floor = run_block_floor(own, minimum_code_size, best_length);
                 if best_length > run_floor {
                     if let Some((size, length)) =
                         shorter_run_image(own, minimum_code_size, run_codes, best_length)
@@ -427,6 +465,32 @@ pub(crate) fn encode_indexed_gif_compact(
     });
     output.push(0x3b);
     Ok(output)
+}
+
+/// Compare the complete index range, including the final partial word.
+#[inline(never)]
+fn same_image(stream: &[u8], end: usize, back: usize, len: usize) -> bool {
+    let a = &stream[end - len..end];
+    let b = &stream[end - back - len..end - back];
+    a[0] == b[0]
+        && a[len - 1] == b[len - 1]
+        && a[len / 2] == b[len / 2]
+        && rgba_ranges_equal(a.as_ptr(), b.as_ptr(), len / 4)
+        && a[len / 4 * 4..] == b[len / 4 * 4..]
+}
+
+/// One pixel needs only a clear, the index and an end code. A dictionary
+/// cannot shorten this sequence. Pack all three codes in the same word.
+#[inline(always)]
+fn write_pixel(output: &mut Vec<u8>, index: u8) {
+    let bits = (8 - index.leading_zeros() as u8).max(2);
+    let clear = 1u32 << bits;
+    let width = bits + 1;
+    let codes = clear | (u32::from(index) << width) | ((clear + 1) << (2 * width));
+    let length = (width * 3).div_ceil(8);
+    output.extend_from_slice(&[bits, length]);
+    output.extend_from_slice(&codes.to_le_bytes()[..usize::from(length)]);
+    output.push(0);
 }
 
 /// For A/B/A, restoring the canvas after B makes the return to A free
@@ -541,18 +605,23 @@ fn plan_frames(
         let (before, after) = (frame(frame_index - 1), frame(frame_index));
         let previous = &mut plans[frame_index - 1];
         let previous_rect = previous.rect;
-        let clears = transparent_index.and_then(|index| {
-            if previous_rect.width() * previous_rect.height() * 4 >= frame_len * 3 {
-                // If the image already covers most of the canvas, clear it all.
-                any_clears(before, after, index).then_some(FramePlan::full(width, height).rect)
+        let (changes, clears) = if let Some(index) = transparent_index {
+            // A single clear suffices for a full canvas or an image that
+            // started on a blank canvas. Otherwise find the exact bounds.
+            let erase = if previous_rect.width() * previous_rect.height() * 4 >= frame_len * 3 {
+                Some(FramePlan::full(width, height).rect)
             } else if !previous.delta {
-                // The previous image started with a clear canvas. Its rectangle
-                // contains every opaque pixel that can turn transparent.
-                any_clears(before, after, index).then_some(previous_rect)
+                Some(previous_rect)
             } else {
-                clears_rect(before, after, width, index)
-            }
-        });
+                None
+            };
+            changed_and_cleared(before, after, width, index, erase)
+        } else if before[0] != after[0] && before[frame_len - 1] != after[frame_len - 1] {
+            // Two changed corners prove that the bounds span the canvas.
+            (Some(FramePlan::full(width, height).rect), None)
+        } else {
+            (changed_rect(before, after, width), None)
+        };
         let (rect, cleared, delta) = match (clears, transparent_index) {
             (Some(clears), Some(index)) => {
                 // Include all pixels that turn transparent in the previous
@@ -574,15 +643,7 @@ fn plan_frames(
             }
             _ => {
                 previous.disposal = 1;
-                // Two changed corners prove that the bounds span every row
-                // and column. Skip the scan in that case.
-                let rect = if before[0] != after[0] && before[frame_len - 1] != after[frame_len - 1]
-                {
-                    Some(FramePlan::full(width, height).rect)
-                } else {
-                    changed_rect(before, after, width)
-                };
-                (rect, None, true)
+                (changes, None, true)
             }
         };
         plans.push(FramePlan {
@@ -598,8 +659,8 @@ fn plan_frames(
     // Decoders that keep the canvas when an animation repeats draw frame 0
     // over the last frame, so the last frame clears what frame 0 does not show.
     let last = frame_count - 1;
-    if let Some(clears) =
-        transparent_index.and_then(|index| clears_rect(frame(last), frame(0), width, index))
+    if let Some(clears) = transparent_index
+        .and_then(|index| changed_and_cleared(frame(last), frame(0), width, index, None).1)
     {
         let plan = &mut plans[last];
         plan.disposal = 2;
@@ -668,64 +729,115 @@ fn changed_rect_after_clear(
     bounds
 }
 
-/// Bounds of the pixels that are opaque in `before` and transparent in
-/// `after`. A frame cannot leave those to the canvas.
-fn clears_rect(before: &[u8], after: &[u8], width: usize, transparent: u8) -> Option<Rect> {
-    let lanes = u64::from(transparent) * BYTE_LANES;
-    let mut bounds = None;
-    for (row, (before, after)) in before
+/// Locate changes in one pass over the rows. Only changed pixels can
+/// become transparent. If a fixed rectangle can clear them, stop at the
+/// first such pixel. A clear invalidates the ordinary change bounds.
+fn changed_and_cleared(
+    before: &[u8],
+    after: &[u8],
+    width: usize,
+    transparent: u8,
+    fixed_clear: Option<Rect>,
+) -> (Option<Rect>, Option<Rect>) {
+    let mut changes = None;
+    let mut clears = None;
+    let key = u64::from(transparent) * BYTE_LANES;
+    for (y, (old_row, new_row)) in before
         .chunks_exact(width)
         .zip(after.chunks_exact(width))
         .enumerate()
     {
-        let mut first = usize::MAX;
-        let mut last = 0usize;
-        let mut column = 0usize;
-        while column + 8 <= width {
-            let (old, new) = unsafe {
-                (
-                    load_u64(before.as_ptr().add(column)),
-                    load_u64(after.as_ptr().add(column)),
-                )
-            };
-            let clears = zero_byte_lanes(new ^ lanes) & !zero_byte_lanes(old ^ lanes);
-            if clears != 0 {
-                first = first.min(column + clears.trailing_zeros() as usize / 8);
-                last = column + 7 - clears.leading_zeros() as usize / 8;
+        // A short row fits in two masks. Test each pixel once.
+        if width < 8 {
+            let mut change = 0u32;
+            let mut clear = 0u32;
+            for x in 0..width {
+                let different = u32::from(old_row[x] != new_row[x]) << x;
+                change |= different;
+                if new_row[x] == transparent {
+                    clear |= different;
+                }
             }
-            column += 8;
-        }
-        while column < width {
-            if after[column] == transparent && before[column] != transparent {
-                first = first.min(column);
-                last = column;
+            if clear != 0 {
+                if fixed_clear.is_some() {
+                    return (None, fixed_clear);
+                }
+                include(
+                    &mut clears,
+                    y,
+                    clear.trailing_zeros() as usize,
+                    31 - clear.leading_zeros() as usize,
+                );
             }
-            column += 1;
+            if change != 0 {
+                include(
+                    &mut changes,
+                    y,
+                    change.trailing_zeros() as usize,
+                    31 - change.leading_zeros() as usize,
+                );
+            }
+            continue;
         }
-        if first != usize::MAX {
-            include(&mut bounds, row, first, last);
-        }
-    }
-    bounds
-}
-
-/// Whether any pixel is opaque in `before` and transparent in `after`.
-fn any_clears(before: &[u8], after: &[u8], transparent: u8) -> bool {
-    let lanes = u64::from(transparent) * BYTE_LANES;
-    let mut position = 0usize;
-    while position + 8 <= after.len() {
-        let (old, new) = unsafe {
-            (
-                load_u64(before.as_ptr().add(position)),
-                load_u64(after.as_ptr().add(position)),
-            )
+        // Unchanged margins cannot turn transparent.
+        let Some((first, last)) = changed_span(old_row, new_row) else {
+            continue;
         };
-        if zero_byte_lanes(new ^ lanes) & !zero_byte_lanes(old ^ lanes) != 0 {
-            return true;
+        include(&mut changes, y, first, last);
+        let mut x = first;
+        let mut left = width;
+        let mut right = 0;
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        {
+            use core::arch::wasm32::{
+                i8x16_bitmask, i8x16_eq, u8x16_splat, v128_andnot, v128_any_true, v128_load,
+            };
+            let key = u8x16_splat(transparent);
+            while x + 16 <= last + 1 {
+                // SAFETY: Both rows contain the 16 pixels at x.
+                let old = unsafe { v128_load(old_row.as_ptr().add(x).cast()) };
+                let new = unsafe { v128_load(new_row.as_ptr().add(x).cast()) };
+                let erased = v128_andnot(i8x16_eq(new, key), i8x16_eq(old, key));
+                if v128_any_true(erased) {
+                    if fixed_clear.is_some() {
+                        return (None, fixed_clear);
+                    }
+                    let mask = i8x16_bitmask(erased);
+                    left = left.min(x + mask.trailing_zeros() as usize);
+                    right = x + 15 - mask.leading_zeros() as usize;
+                }
+                x += 16;
+            }
         }
-        position += 8;
+        while x + 8 <= last + 1 {
+            // SAFETY: Both rows have eight pixels at this position.
+            let old = unsafe { load_u64(old_row.as_ptr().add(x)) };
+            let new = unsafe { load_u64(new_row.as_ptr().add(x)) };
+            let erased = zero_byte_lanes(new ^ key) & !zero_byte_lanes(old ^ key);
+            if erased != 0 {
+                if fixed_clear.is_some() {
+                    return (None, fixed_clear);
+                }
+                left = left.min(x + erased.trailing_zeros() as usize / 8);
+                right = x + 7 - erased.leading_zeros() as usize / 8;
+            }
+            x += 8;
+        }
+        while x <= last {
+            if new_row[x] == transparent && old_row[x] != transparent {
+                if fixed_clear.is_some() {
+                    return (None, fixed_clear);
+                }
+                left = left.min(x);
+                right = x;
+            }
+            x += 1;
+        }
+        if left != width {
+            include(&mut clears, y, left, right);
+        }
     }
-    (position..after.len()).any(|index| after[index] == transparent && before[index] != transparent)
+    (changes, clears)
 }
 
 /// First and last differing columns of a row.
@@ -1009,11 +1121,65 @@ fn choose_run_encoding(
     }
 }
 
+/// Each run needs at least one data code. Include the clear codes, the
+/// end code and the sub-block lengths. Stop when a prefix is already
+/// too large to beat the current image.
+#[inline(never)]
+fn run_block_floor(pixels: &[u8], bits: u8, limit: usize) -> usize {
+    if limit == usize::MAX {
+        // The dictionary already lost. Compare the remaining streams.
+        return 0;
+    }
+    let width = usize::from(bits) + 1;
+    // Share one pixel between the two slices to count each pair once.
+    let take = (limit as u64).saturating_mul(8).div_ceil(width as u64);
+    let runs = if take + 1 < pixels.len() as u64 {
+        let take = take as usize;
+        let runs = take + 1 - count_equal_neighbors(&pixels[..=take]);
+        if runs >= take {
+            return limit;
+        }
+        runs + (pixels.len() - take - 1) - count_equal_neighbors(&pixels[take..])
+    } else {
+        pixels.len() - count_equal_neighbors(pixels)
+    };
+    let codes = runs + runs.div_ceil(RUN_LENGTH_LIMIT) + 1;
+    let raw = (codes as u64 * width as u64).div_ceil(8) as usize;
+    raw + raw.div_ceil(255) + 2
+}
+
 /// Number of pixels equal to the pixel before them.
 fn count_equal_neighbors(pixels: &[u8]) -> usize {
     let pointer = pixels.as_ptr();
     let mut equal = 0usize;
     let mut position = 0usize;
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        use core::arch::wasm32::{
+            i8x16_eq, i8x16_sub, u16x8_extadd_pairwise_u8x16, u32x4_extadd_pairwise_u16x8,
+            u32x4_extract_lane, u8x16_splat, v128_load,
+        };
+        // Each equal pair adds one to its lane. Sum before any byte can wrap.
+        while position + 17 <= pixels.len() {
+            let stop = (pixels.len() - 1).min(position + 255 * 16);
+            let mut lanes = u8x16_splat(0);
+            while position + 16 <= stop {
+                // SAFETY: Both 16-byte loads fit in the next 17 pixels.
+                let same = unsafe {
+                    let a = v128_load(pointer.add(position).cast());
+                    let b = v128_load(pointer.add(position + 1).cast());
+                    i8x16_eq(a, b)
+                };
+                lanes = i8x16_sub(lanes, same);
+                position += 16;
+            }
+            let sum = u32x4_extadd_pairwise_u16x8(u16x8_extadd_pairwise_u8x16(lanes));
+            equal += (u32x4_extract_lane::<0>(sum)
+                + u32x4_extract_lane::<1>(sum)
+                + u32x4_extract_lane::<2>(sum)
+                + u32x4_extract_lane::<3>(sum)) as usize;
+        }
+    }
     while position + 9 <= pixels.len() {
         let (group, following) = unsafe {
             (
@@ -1204,6 +1370,15 @@ fn write_run_lzw_image_best(
     }
 }
 
+/// Use the same table for indexed rectangles and complete animations.
+pub(crate) fn write_indexed_runs(output: &mut Vec<u8>, pixels: &[u8], bits: u8) {
+    REUSABLE_COMPACT_SCRATCH.with(|scratch| {
+        let mut scratch = scratch.borrow_mut();
+        scratch.run_codes.resize(RUN_CODE_TABLE_LEN, 0);
+        write_run_lzw_image(output, pixels, bits, &mut scratch.run_codes);
+    });
+}
+
 /// Append one complete image-data block: minimum code size, sub-blocks, and
 /// the block terminator.
 pub(crate) fn write_run_lzw_image(
@@ -1215,13 +1390,14 @@ pub(crate) fn write_run_lzw_image(
     debug_assert!((2..=8).contains(&minimum_code_size));
     debug_assert!(run_codes.len() >= RUN_CODE_TABLE_LEN);
     output.push(minimum_code_size);
-    let start = output.len();
+    // Leave one byte for the length of the first block.
+    let start = output.len() + 1;
     let code_size = u32::from(minimum_code_size) + 1;
     // No stream needs more codes than the literal stream: one per pixel, one
     // clear per full interval, and the end code.
     let interval = (1usize << minimum_code_size) - 2;
     let max_codes = pixels.len() + pixels.len().div_ceil(interval) + 2;
-    let max_bytes = (max_codes * code_size as usize).div_ceil(8);
+    let max_bytes = packed_code_bytes(max_codes, code_size as usize);
     let max_framed = max_bytes + max_bytes.div_ceil(255) + 1;
     output.reserve(max_framed.max(max_bytes + 8) + 8);
     let mut writer = CodeWriter {
@@ -1235,11 +1411,12 @@ pub(crate) fn write_run_lzw_image(
     if writer.bit_count > 0 {
         writer.position += 1;
     }
-    frame_sub_blocks(output, start, writer.position - start);
+    // SAFETY: The writer filled the raw stream within the reserved space.
+    unsafe { frame_sub_blocks(output, start, writer.position - start) };
 }
 
 #[inline(always)]
-fn run_end(pixels: &[u8], start: usize, value: u8) -> usize {
+pub(crate) fn run_end(pixels: &[u8], start: usize, value: u8) -> usize {
     let length = pixels.len();
     let pointer = pixels.as_ptr();
     let lanes = u64::from(value) * BYTE_LANES;
@@ -1528,6 +1705,39 @@ mod tests {
     }
 
     #[test]
+    fn one_pixel_uses_the_shortest_valid_codes() {
+        for index in 0..=u8::MAX {
+            let mut bytes = Vec::new();
+            write_pixel(&mut bytes, index);
+            assert_eq!(decode_image(&bytes, 1), [index]);
+            let size = match index {
+                0..=15 => 5,
+                16..=127 => 6,
+                _ => 7,
+            };
+            assert_eq!(bytes.len(), size);
+        }
+    }
+
+    #[test]
+    fn dictionary_extends_partial_and_complete_initial_runs() {
+        // Triangular lengths terminate a phrase. The adjacent lengths leave
+        // a partial phrase on either side of that boundary.
+        for depth in 2..=8 {
+            let high = ((1u16 << depth) - 1) as u8;
+            for phrases in [11usize, 14, 16, 30, 62, 126, 254, 510] {
+                let length = phrases * (phrases + 1) / 2;
+                for size in [length - 1, length, length + 1] {
+                    let mut data = vec![high; size];
+                    dictionary_round_trip(&data, depth);
+                    data.extend([0, high, high, 0, high, high, high, 1, 0]);
+                    dictionary_round_trip(&data, depth);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dictionary_lzw_round_trips_every_code_size_and_resets() {
         let mut state = 0x2545_f491u32;
         for minimum_code_size in 2..=8u8 {
@@ -1632,11 +1842,26 @@ mod tests {
             let mask = (1usize << bits) - 1;
             for run in [1, 2, 3, 4, 9, 257] {
                 let pixels: Vec<u8> = (0..4097).map(|i| ((i / run) & mask) as u8).collect();
-                for n in [1, 17, 126, 255, 512, pixels.len()] {
+                for n in [
+                    1,
+                    17,
+                    126,
+                    253,
+                    254,
+                    255,
+                    256,
+                    512,
+                    4080,
+                    4081,
+                    pixels.len(),
+                ] {
                     let image = &pixels[..n];
                     let mut expected = Vec::new();
                     write_run_lzw_image_best(&mut expected, image, bits, &mut codes);
                     let len = expected.len();
+                    for limit in [1, len - 1, len, len + 1, usize::MAX] {
+                        assert!(run_block_floor(image, bits, limit) <= len);
+                    }
                     // A tie keeps the existing stream. A one-byte saving must
                     // select the same width and length as the actual writer.
                     for limit in [1, len - 1, len] {
@@ -1827,6 +2052,29 @@ mod tests {
 
     #[cfg(not(feature = "encode-only"))]
     #[test]
+    fn repeated_overlays_keep_the_frame_after_a_one_pixel_hold() {
+        let palette: Vec<_> = (0..8).map(|i| 0x121212 * i).collect();
+        let mut indices = vec![7; 37 * 21 * 11];
+        for (i, frame) in indices.chunks_exact_mut(37 * 21).enumerate() {
+            if i % 2 == 0 {
+                continue;
+            }
+            for y in 4..19 {
+                for x in 3..31 {
+                    frame[y * 37 + x] = ((x + y) % 7) as u8;
+                }
+            }
+            // One overlay has the same bounds but a different interior.
+            if i == 7 {
+                frame[11 * 37 + 10] = 6;
+            }
+        }
+        check_animation(&indices, 37, 21, 11, &palette, None);
+        check_animation(&indices, 37, 21, 11, &palette, Some(7));
+    }
+
+    #[cfg(not(feature = "encode-only"))]
+    #[test]
     fn frame_restoration_preserves_required_clears() {
         let palette = [0xff0000, 0x00ff00, 0x0000ff, 0];
         let clear = [3u8; 32];
@@ -1882,6 +2130,57 @@ mod tests {
                     }
                 }
                 check_animation(&indices, width, height, frame_count, &palette, transparent);
+            }
+        }
+    }
+
+    #[test]
+    fn clear_and_change_bounds_match_individual_pixels() {
+        let mut seed = 0x3913bf72;
+        for width in [1, 3, 5, 7, 8, 9, 15, 16, 17, 23, 31, 32, 33, 79] {
+            let height = 9;
+            let full = FramePlan::full(width, height).rect;
+            for transparent in [0, 1, 127, 255] {
+                for trial in 0..32 {
+                    let mut before = vec![0; width * height];
+                    let mut after = before.clone();
+                    let mut changed = None;
+                    let mut cleared = None;
+                    for i in 0..before.len() {
+                        let value = xorshift(&mut seed);
+                        let color = if value & 7 == 0 {
+                            transparent
+                        } else {
+                            (value >> 8) as u8
+                        };
+                        before[i] = color;
+                        after[i] = match value % 16 {
+                            0..=2 if trial > 0 => (value >> 16) as u8,
+                            3..=4 if trial > 16 => transparent,
+                            _ => color,
+                        };
+                        if before[i] != after[i] {
+                            let (row, x) = (i / width, i % width);
+                            include(&mut changed, row, x, x);
+                            if after[i] == transparent {
+                                include(&mut cleared, row, x, x);
+                            }
+                        }
+                    }
+                    let (bounds, clear) =
+                        changed_and_cleared(&before, &after, width, transparent, None);
+                    assert_eq!((bounds, clear), (changed, cleared));
+                    let fixed =
+                        changed_and_cleared(&before, &after, width, transparent, Some(full));
+                    assert_eq!(
+                        fixed,
+                        if cleared.is_some() {
+                            (None, Some(full))
+                        } else {
+                            (changed, None)
+                        }
+                    );
+                }
             }
         }
     }

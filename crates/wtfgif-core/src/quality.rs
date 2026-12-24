@@ -220,7 +220,9 @@ pub(crate) fn quality_low_res_hints(rgba_stream: &[u8], alpha_threshold: u8) -> 
     // colors than GIF can represent proves quantization is required and skips
     // the separate occupancy pass. A small sampled set can enter the complete
     // exact scanner directly; that scanner still catches every missed color.
-    const SHORT_SAMPLE_COUNT: usize = 256;
+    // A sample of 256 pixels always fits. One more can prove that the
+    // image needs quantization and avoid a second color scan.
+    const SHORT_SAMPLE_COUNT: usize = 257;
     const LONG_SAMPLE_COUNT: usize = 2_048;
     const LONG_SAMPLE_PIXEL_THRESHOLD: usize = 40_000;
     const SAMPLE_TABLE_SIZE: usize = 512;
@@ -333,6 +335,25 @@ pub(crate) fn rgba_run_end(
         use core::arch::wasm32::{u32x4_splat, v128_any_true, v128_load, v128_xor};
 
         let repeated = u32x4_splat(packed);
+        // Compare several groups in one step. The short loop locates the
+        // first different pixel when any group has a different value.
+        #[cfg(feature = "encode-only")]
+        while run_end + 16 <= pixel_count {
+            // SAFETY: All four loads fit in the next 16 RGBA pixels.
+            let mut different = v128_xor(
+                unsafe { v128_load(rgba_pointer.add(run_end * 4).cast()) },
+                repeated,
+            );
+            for offset in 1..4 {
+                let block =
+                    unsafe { v128_load(rgba_pointer.add(run_end * 4 + offset * 16).cast()) };
+                different = core::arch::wasm32::v128_or(different, v128_xor(block, repeated));
+            }
+            if v128_any_true(different) {
+                break;
+            }
+            run_end += 16;
+        }
         while run_end + 4 <= pixel_count {
             let block = unsafe { v128_load(rgba_pointer.add(run_end * 4).cast()) };
             if v128_any_true(v128_xor(block, repeated)) {
@@ -770,7 +791,7 @@ pub(crate) fn finish_quality_low_res_quantized(
     palette: Vec<u32>,
 ) -> QualityIndexPlan {
     const HISTOGRAM_BITS: usize = 4;
-    let colors = quality_colors_from_histogram_u32::<true>(&mut histogram);
+    let colors = quality_colors_from_histogram_u32(&mut histogram);
     recycle_quality_histogram_u32(histogram);
     let opaque_color_limit = if has_transparent_pixels { 255 } else { 256 };
     if colors.len() <= opaque_color_limit {
@@ -973,7 +994,7 @@ pub(crate) fn quantize_large_u32<const BITS: usize>(
         }
     };
 
-    let colors = quality_colors_from_histogram_u32::<true>(&mut histogram);
+    let colors = quality_colors_from_histogram_u32(&mut histogram);
     recycle_quality_histogram_u32(histogram);
     build_quality_index_plan_from_colors::<true, BITS>(has_transparent_pixels, colors, palette)
 }

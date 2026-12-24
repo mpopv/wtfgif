@@ -1,6 +1,6 @@
 {
 	"name": "wtfgif",
-	"version": "3.5.0",
+	"version": "3.5.1",
 	"main": "dist/index.cjs",
 	"module": "dist/index.mjs",
 	"types": "dist/index.d.ts",
@@ -182,7 +182,7 @@
 	"devDependencies": {
 		"@biomejs/biome": "^2.5.4",
 		"@edge-runtime/vm": "^5.0.0",
-		"@ffmpeg/core": "0.12.10",
+		"@ffmpeg/core": "0.13.0",
 		"@imagemagick/magick-wasm": "0.0.47",
 		"@types/node": "^24.13.3",
 		"@types/omggif": "^1.0.5",

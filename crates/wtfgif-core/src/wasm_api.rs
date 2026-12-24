@@ -188,7 +188,7 @@ pub fn prepare_quality_encoder_code() {
         empty,
         0,
     );
-    let colors = quality_colors_from_histogram_u32::<true>(&mut histogram);
+    let colors = quality_colors_from_histogram_u32(&mut histogram);
     recycle_quality_colors(colors);
     let sampled_opaque_plan =
         index_rgba_frames_quality_low_res_quantized_sampled_opaque(empty, 128, Vec::new());
@@ -336,7 +336,7 @@ pub fn encode_indexed_lzw_scratch_from_input(
     min_code_size: u8,
     color_count: usize,
 ) -> Result<usize, JsValue> {
-    encode_indexed_literal_lzw_scratch_from_input_inner(length, min_code_size, color_count)
+    encode_indexed_lzw_scratch_from_input_inner(length, min_code_size, color_count)
         .map_err(|message| js_error(&message))
 }
 

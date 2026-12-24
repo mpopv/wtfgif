@@ -1,5 +1,10 @@
 import type { GifBinary } from "./types";
+import { writeNetscapeLoopCount } from "./utils/netscape";
 
+const NETSCAPE_LOOP_BYTES = 19;
+const GRAPHIC_CONTROL_BYTES = 8;
+
+const GLOBAL_PALETTE_OFFSET = 13;
 const GIF_EXTENSION = 0x21;
 const GIF_IMAGE = 0x2c;
 const GIF_TRAILER = 0x3b;
@@ -15,15 +20,15 @@ const ANIMEXTS_APPLICATION_ID = [
 ] as const;
 
 interface CompiledFrameLayout {
-	readonly imageOffset: number;
 	readonly imageEndOffset: number;
 	readonly frameOffset: number;
-	readonly controlEndOffset: number | null;
-	readonly delayOffset: number | null;
-	readonly delay: number;
-	readonly disposal: number;
-	readonly hasTransparency: boolean;
-	readonly isFullCanvas: boolean;
+	// Offset after all missing control extensions have been inserted.
+	readonly delayOffset: number;
+}
+
+interface LoopOffset {
+	readonly original: number;
+	readonly withDelays: number;
 }
 
 interface CompiledLayout {
@@ -31,14 +36,14 @@ interface CompiledLayout {
 	readonly width: number;
 	readonly height: number;
 	readonly frames: readonly CompiledFrameLayout[];
+	readonly delays: readonly number[];
 	readonly loopCount: number | null;
-	readonly loopCountOffsets: readonly number[];
+	readonly loopCountOffsets: readonly LoopOffset[];
+	readonly missingControls: readonly number[];
 	readonly extensionInsertionOffset: number;
 	readonly isGif87a: boolean;
 	readonly frameReorderError: string | null;
 }
-
-type ByteInsertions = Map<number, Uint8Array[]>;
 
 /**
  * A delay in GIF centiseconds, or one delay for every image frame.
@@ -49,8 +54,8 @@ export type GifFrameDelays = number | ArrayLike<number>;
  * A parsed GIF whose compressed image data and unrelated metadata can be
  * copied without decoding or re-encoding pixels.
  *
- * Instances are immutable. Transformations share the parsed source layout;
- * bytes are copied only when `toUint8Array()` is called.
+ * Instances are immutable. Delay and loop edits share the parsed layout.
+ * Each output method returns a new byte array.
  */
 export class CompiledGif {
 	readonly width: number;
@@ -63,13 +68,11 @@ export class CompiledGif {
 	private readonly layout: CompiledLayout;
 	private readonly requestedDelays: readonly number[] | null;
 	private readonly requestedLoopCount: number | null;
-	private readonly hasLoopOverride: boolean;
 
 	private constructor(
 		layout: CompiledLayout,
 		requestedDelays: readonly number[] | null = null,
 		requestedLoopCount: number | null = null,
-		hasLoopOverride = false,
 	) {
 		this.layout = layout;
 		this.width = layout.width;
@@ -77,11 +80,8 @@ export class CompiledGif {
 		this.frameCount = layout.frames.length;
 		this.requestedDelays = requestedDelays;
 		this.requestedLoopCount = requestedLoopCount;
-		this.hasLoopOverride = hasLoopOverride;
-		this.delays =
-			requestedDelays ??
-			Object.freeze(layout.frames.map((frame) => frame.delay));
-		this.loopCount = hasLoopOverride ? requestedLoopCount : layout.loopCount;
+		this.delays = requestedDelays ?? layout.delays;
+		this.loopCount = requestedLoopCount ?? layout.loopCount;
 		this.canReorderFrames = layout.frameReorderError === null;
 	}
 
@@ -99,12 +99,7 @@ export class CompiledGif {
 	 */
 	withDelays(delays: GifFrameDelays): CompiledGif {
 		const normalized = normalizeDelays(delays, this.frameCount);
-		return new CompiledGif(
-			this.layout,
-			normalized,
-			this.requestedLoopCount,
-			this.hasLoopOverride,
-		);
+		return new CompiledGif(this.layout, normalized, this.requestedLoopCount);
 	}
 
 	/**
@@ -115,7 +110,7 @@ export class CompiledGif {
 	 */
 	withLoop(loopCount: number): CompiledGif {
 		assertUint16(loopCount, "Loop count");
-		return new CompiledGif(this.layout, this.requestedDelays, loopCount, true);
+		return new CompiledGif(this.layout, this.requestedDelays, loopCount);
 	}
 
 	/**
@@ -127,7 +122,7 @@ export class CompiledGif {
 	 */
 	reorderFrames(order: ArrayLike<number>): Uint8Array {
 		const normalizedOrder = normalizeFrameOrder(order, this.frameCount);
-		if (this.requestedDelays !== null || this.hasLoopOverride) {
+		if (this.requestedDelays !== null || this.requestedLoopCount !== null) {
 			return compileGif(this.toUint8Array()).reorderFrames(normalizedOrder);
 		}
 		if (this.layout.frameReorderError !== null) {
@@ -167,54 +162,39 @@ export class CompiledGif {
 	 * graphic-control extension receives the minimal eight-byte extension.
 	 */
 	toUint8Array(): Uint8Array {
-		const { layout } = this;
-		if (this.requestedDelays === null && !this.hasLoopOverride) {
-			return layout.source.slice();
-		}
-
-		const patches = new Map<number, number>();
-		const insertions: ByteInsertions = new Map();
-		let insertedExtension = false;
-
-		if (this.hasLoopOverride) {
-			const loopCount = this.requestedLoopCount!;
-			if (layout.loopCountOffsets.length === 0) {
-				addInsertion(
-					insertions,
-					layout.extensionInsertionOffset,
-					createNetscapeLoopExtension(loopCount),
+		const { layout, requestedDelays, requestedLoopCount } = this;
+		const addLoop =
+			requestedLoopCount !== null && layout.loopCountOffsets.length === 0;
+		const addControls =
+			requestedDelays !== null && layout.missingControls.length !== 0;
+		const output =
+			addLoop || addControls
+				? insertExtensions(
+						layout,
+						addLoop ? requestedLoopCount : null,
+						addControls,
+					)
+				: new Uint8Array(layout.source);
+		if (requestedLoopCount !== null) {
+			for (const offset of layout.loopCountOffsets) {
+				patchUint16(
+					output,
+					requestedDelays ? offset.withDelays : offset.original,
+					requestedLoopCount,
 				);
-				insertedExtension = true;
-			} else {
-				for (const offset of layout.loopCountOffsets) {
-					patchUint16(patches, offset, loopCount);
-				}
 			}
 		}
-
-		if (this.requestedDelays !== null) {
-			for (let index = 0; index < layout.frames.length; index++) {
-				const frame = layout.frames[index]!;
-				const delay = this.requestedDelays[index]!;
-				if (frame.delayOffset === null) {
-					addInsertion(
-						insertions,
-						frame.imageOffset,
-						createGraphicControlExtension(delay),
-					);
-					insertedExtension = true;
-				} else {
-					patchUint16(patches, frame.delayOffset, delay);
-				}
+		if (requestedDelays !== null) {
+			const shift = addLoop ? NETSCAPE_LOOP_BYTES : 0;
+			for (let i = 0; i < layout.frames.length; i++) {
+				patchUint16(
+					output,
+					layout.frames[i]!.delayOffset + shift,
+					requestedDelays[i]!,
+				);
 			}
 		}
-
-		if (insertedExtension && layout.isGif87a) {
-			// A graphic-control or application extension requires GIF89a.
-			patches.set(4, 0x39);
-		}
-
-		return materialize(layout.source, patches, insertions);
+		return output;
 	}
 }
 
@@ -247,28 +227,21 @@ export function boomerangGifPixelPerfect(input: GifBinary): Uint8Array {
 }
 
 function parseGif(input: GifBinary): CompiledLayout {
-	const source = new Uint8Array(input.length);
-	source.set(input as ArrayLike<number>);
+	const source = new Uint8Array(input);
 	const length = source.length;
-	if (length < 13) {
+	if (length < GLOBAL_PALETTE_OFFSET) {
 		throw new Error("Unexpected end of GIF data.");
 	}
 
-	const isGif87a =
-		source[0] === 0x47 &&
-		source[1] === 0x49 &&
-		source[2] === 0x46 &&
-		source[3] === 0x38 &&
-		source[4] === 0x37 &&
-		source[5] === 0x61;
-	const isGif89a =
-		source[0] === 0x47 &&
-		source[1] === 0x49 &&
-		source[2] === 0x46 &&
-		source[3] === 0x38 &&
-		source[4] === 0x39 &&
-		source[5] === 0x61;
-	if (!isGif87a && !isGif89a) {
+	const isGif87a = source[4] === 0x37;
+	if (
+		source[0] !== 0x47 ||
+		source[1] !== 0x49 ||
+		source[2] !== 0x46 ||
+		source[3] !== 0x38 ||
+		(!isGif87a && source[4] !== 0x39) ||
+		source[5] !== 0x61
+	) {
 		throw new Error("Invalid GIF 87a/89a header.");
 	}
 
@@ -277,19 +250,16 @@ function parseGif(input: GifBinary): CompiledLayout {
 	const packed = source[10]!;
 	const globalColorTableLength =
 		packed & 0x80 ? 3 * (1 << ((packed & 0x07) + 1)) : 0;
-	let position = 13 + globalColorTableLength;
+	let position = GLOBAL_PALETTE_OFFSET + globalColorTableLength;
 	ensureRange(source, position, 0);
 	const extensionInsertionOffset = position;
 
 	const frames: CompiledFrameLayout[] = [];
-	const loopCountOffsets: number[] = [];
+	const delays: number[] = [];
+	const loopCountOffsets: LoopOffset[] = [];
+	const missingControls: number[] = [];
 	let loopCount: number | null = null;
-	let pendingDelayOffset: number | null = null;
-	let pendingDelay = 0;
 	let pendingControlOffset: number | null = null;
-	let pendingControlEndOffset: number | null = null;
-	let pendingDisposal = 0;
-	let pendingHasTransparency = false;
 	let hasPlainText = false;
 	let hasDuplicateControl = false;
 	let sawTrailer = false;
@@ -316,21 +286,18 @@ function parseGif(input: GifBinary): CompiledLayout {
 					hasDuplicateControl = true;
 				}
 				pendingControlOffset = blockOffset;
-				pendingControlEndOffset = position + 6;
-				pendingDelayOffset = position + 2;
-				pendingDelay = readUint16(source, pendingDelayOffset);
-				const controlPacked = source[position + 1]!;
-				pendingDisposal = (controlPacked >>> 2) & 0x07;
-				pendingHasTransparency = (controlPacked & 0x01) !== 0;
 				position += 6;
 				continue;
 			}
 
 			if (label === APPLICATION_LABEL) {
-				const app = readNetscapeLoopExtension(source, position);
-				if (app !== null) {
-					loopCountOffsets.push(app.loopCountOffset);
-					loopCount = readUint16(source, app.loopCountOffset);
+				const offset = readNetscapeLoopExtension(source, position);
+				if (offset !== null) {
+					loopCountOffsets.push({
+						original: offset,
+						withDelays: offset + GRAPHIC_CONTROL_BYTES * missingControls.length,
+					});
+					loopCount = readUint16(source, offset);
 				}
 			}
 
@@ -340,11 +307,6 @@ function parseGif(input: GifBinary): CompiledLayout {
 				// such a block, even though it is not one of our image frames.
 				hasPlainText = true;
 				pendingControlOffset = null;
-				pendingControlEndOffset = null;
-				pendingDelayOffset = null;
-				pendingDelay = 0;
-				pendingDisposal = 0;
-				pendingHasTransparency = false;
 			}
 			continue;
 		}
@@ -363,30 +325,20 @@ function parseGif(input: GifBinary): CompiledLayout {
 			ensureRange(source, position, 1);
 			position++;
 			position = skipSubBlocks(source, position);
-			const imageEndOffset = position;
-			const x = readUint16(source, blockOffset + 1);
-			const y = readUint16(source, blockOffset + 3);
-			const frameWidth = readUint16(source, blockOffset + 5);
-			const frameHeight = readUint16(source, blockOffset + 7);
+			// An existing control and a new one both store the delay four bytes
+			// after the start of the frame.
+			const frameOffset = pendingControlOffset ?? blockOffset;
 			frames.push({
-				imageOffset: blockOffset,
-				imageEndOffset,
-				// The image starts the frame when it has no graphic control extension.
-				frameOffset: pendingControlOffset ?? blockOffset,
-				controlEndOffset: pendingControlEndOffset,
-				delayOffset: pendingDelayOffset,
-				delay: pendingDelay,
-				disposal: pendingDisposal,
-				hasTransparency: pendingHasTransparency,
-				isFullCanvas:
-					x === 0 && y === 0 && frameWidth === width && frameHeight === height,
+				frameOffset,
+				imageEndOffset: position,
+				delayOffset:
+					frameOffset + 4 + GRAPHIC_CONTROL_BYTES * missingControls.length,
 			});
+			if (pendingControlOffset === null) {
+				missingControls.push(blockOffset);
+				delays.push(0);
+			} else delays.push(readUint16(source, frameOffset + 4));
 			pendingControlOffset = null;
-			pendingControlEndOffset = null;
-			pendingDelayOffset = null;
-			pendingDelay = 0;
-			pendingDisposal = 0;
-			pendingHasTransparency = false;
 			continue;
 		}
 
@@ -400,6 +352,8 @@ function parseGif(input: GifBinary): CompiledLayout {
 
 	const frameReorderError = getFrameReorderError(
 		source,
+		width,
+		height,
 		frames,
 		hasPlainText,
 		hasDuplicateControl,
@@ -410,8 +364,10 @@ function parseGif(input: GifBinary): CompiledLayout {
 		width,
 		height,
 		frames,
+		delays: Object.freeze(delays),
 		loopCount,
 		loopCountOffsets,
+		missingControls,
 		extensionInsertionOffset,
 		isGif87a,
 		frameReorderError,
@@ -421,7 +377,7 @@ function parseGif(input: GifBinary): CompiledLayout {
 function readNetscapeLoopExtension(
 	source: Uint8Array,
 	position: number,
-): { loopCountOffset: number } | null {
+): number | null {
 	if (source[position] !== NETSCAPE_APPLICATION_ID.length) {
 		return null;
 	}
@@ -444,7 +400,7 @@ function readNetscapeLoopExtension(
 	) {
 		return null;
 	}
-	return { loopCountOffset: subBlockOffset + 2 };
+	return subBlockOffset + 2;
 }
 
 function skipSubBlocks(source: Uint8Array, position: number): number {
@@ -524,6 +480,8 @@ function normalizeFrameOrder(
 
 function getFrameReorderError(
 	source: Uint8Array,
+	width: number,
+	height: number,
 	frames: readonly CompiledFrameLayout[],
 	hasPlainText: boolean,
 	hasDuplicateControl: boolean,
@@ -538,20 +496,31 @@ function getFrameReorderError(
 		return "multiple graphic controls target one rendering block";
 	}
 
+	let anyTransparent = false;
+	let allRestoreBase = true;
 	for (let index = 0; index < frames.length; index++) {
 		const frame = frames[index]!;
-		if (
-			frame.controlEndOffset !== null &&
-			frame.controlEndOffset !== frame.imageOffset
-		) {
+		const start = frame.frameOffset;
+		const hasControl = source[start] === GIF_EXTENSION;
+		const image = hasControl ? start + GRAPHIC_CONTROL_BYTES : start;
+		if (source[image] !== GIF_IMAGE) {
 			return `frame ${index} has extensions between its control and image`;
 		}
-		if (!frame.isFullCanvas) {
+		if (
+			readUint16(source, image + 1) !== 0 ||
+			readUint16(source, image + 3) !== 0 ||
+			readUint16(source, image + 5) !== width ||
+			readUint16(source, image + 7) !== height
+		) {
 			return `frame ${index} is not an exact full-canvas image`;
 		}
-		if (frame.disposal > 3) {
-			return `frame ${index} uses reserved disposal ${frame.disposal}`;
+		const flags = hasControl ? source[start + 3]! : 0;
+		const disposal = (flags >>> 2) & 7;
+		if (disposal > 3) {
+			return `frame ${index} uses reserved disposal ${disposal}`;
 		}
+		if (flags & 1) anyTransparent = true;
+		if (disposal < 2) allRestoreBase = false;
 		if (index > 0 && frames[index - 1]!.imageEndOffset !== frame.frameOffset) {
 			return `frame ${index} is separated by anchored metadata`;
 		}
@@ -562,105 +531,51 @@ function getFrameReorderError(
 		return "metadata follows the last image before the trailer";
 	}
 
-	const everyFrameOpaque = frames.every((frame) => !frame.hasTransparency);
-	const everyFrameRestoresBase = frames.every(
-		(frame) => frame.disposal === 2 || frame.disposal === 3,
-	);
-	if (!everyFrameOpaque && !everyFrameRestoresBase) {
+	if (anyTransparent && !allRestoreBase) {
 		return "transparent frames depend on the original canvas order";
 	}
 	return null;
 }
 
-function createGraphicControlExtension(delay: number): Uint8Array {
-	return Uint8Array.of(
-		GIF_EXTENSION,
-		GRAPHIC_CONTROL_LABEL,
-		0x04,
-		0x00,
-		delay & 0xff,
-		(delay >>> 8) & 0xff,
-		0x00,
-		0x00,
-	);
+function patchUint16(bytes: Uint8Array, offset: number, value: number): void {
+	bytes[offset] = value;
+	bytes[offset + 1] = value >>> 8;
 }
 
-function createNetscapeLoopExtension(loopCount: number): Uint8Array {
-	return Uint8Array.of(
-		GIF_EXTENSION,
-		APPLICATION_LABEL,
-		0x0b,
-		...NETSCAPE_APPLICATION_ID,
-		0x03,
-		0x01,
-		loopCount & 0xff,
-		(loopCount >>> 8) & 0xff,
-		0x00,
-	);
-}
-
-function patchUint16(
-	patches: Map<number, number>,
-	offset: number,
-	value: number,
-): void {
-	patches.set(offset, value & 0xff);
-	patches.set(offset + 1, (value >>> 8) & 0xff);
-}
-
-function addInsertion(
-	insertions: ByteInsertions,
-	offset: number,
-	bytes: Uint8Array,
-): void {
-	const existing = insertions.get(offset);
-	if (existing) {
-		existing.push(bytes);
-	} else {
-		insertions.set(offset, [bytes]);
+// Copy each part of the GIF once. Leave space for each new delay.
+function insertExtensions(
+	layout: CompiledLayout,
+	loopCount: number | null,
+	addControls: boolean,
+) {
+	const { source } = layout;
+	const size =
+		source.length +
+		(loopCount !== null ? NETSCAPE_LOOP_BYTES : 0) +
+		(addControls ? layout.missingControls.length * GRAPHIC_CONTROL_BYTES : 0);
+	const output = new Uint8Array(size);
+	let from = 0,
+		shift = 0;
+	if (loopCount !== null) {
+		from = layout.extensionInsertionOffset;
+		output.set(source.subarray(0, from));
+		writeNetscapeLoopCount(output, from, loopCount);
+		shift = NETSCAPE_LOOP_BYTES;
 	}
-}
-
-function materialize(
-	source: Uint8Array,
-	patches: ReadonlyMap<number, number>,
-	insertions: ByteInsertions,
-): Uint8Array {
-	const patchedSource = source.slice();
-	for (const [offset, byte] of patches) {
-		patchedSource[offset] = byte;
-	}
-	if (insertions.size === 0) {
-		return patchedSource;
-	}
-
-	let outputLength = source.length;
-	for (const groups of insertions.values()) {
-		for (const bytes of groups) {
-			outputLength += bytes.length;
+	if (addControls) {
+		for (const end of layout.missingControls) {
+			output.set(source.subarray(from, end), from + shift);
+			output[end + shift] = GIF_EXTENSION;
+			output[end + shift + 1] = GRAPHIC_CONTROL_LABEL;
+			output[end + shift + 2] = 4;
+			from = end;
+			shift += GRAPHIC_CONTROL_BYTES;
 		}
 	}
-
-	const output = new Uint8Array(outputLength);
-	let outputPosition = 0;
-	let sourcePosition = 0;
-	const insertionOffsets = [...insertions.keys()].sort(
-		(left, right) => left - right,
-	);
-	for (const insertionOffset of insertionOffsets) {
-		const sourceSpan = patchedSource.subarray(sourcePosition, insertionOffset);
-		output.set(sourceSpan, outputPosition);
-		outputPosition += sourceSpan.length;
-		for (const bytes of insertions.get(insertionOffset)!) {
-			output.set(bytes, outputPosition);
-			outputPosition += bytes.length;
-		}
-		sourcePosition = insertionOffset;
-	}
-	output.set(patchedSource.subarray(sourcePosition), outputPosition);
+	output.set(source.subarray(from), from + shift);
+	if (layout.isGif87a) output[4] = 0x39;
 	return output;
 }
-
 function materializeFrameOrder(
 	layout: CompiledLayout,
 	order: readonly number[],

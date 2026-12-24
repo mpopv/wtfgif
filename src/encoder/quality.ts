@@ -11,7 +11,7 @@ import { getWasmQualityCoreModule } from "../wasm/qualityRuntime";
 const DEFAULT_ALPHA_THRESHOLD = 128;
 const QUALITY_LOW_RES_BYTE_LIMIT = 1_000_000 * 4;
 export const QUALITY_INITIAL_INPUT_CAPACITY = 4 * 1024 * 1024;
-const QUALITY_LARGE_TIER_PIXEL_COUNT = 1001 * 1000;
+const QUALITY_LARGE_TIER_PIXEL_COUNT = QUALITY_INITIAL_INPUT_CAPACITY / 4;
 const QUALITY_TIER_PIXEL_COUNT = 128 * 128 * 8;
 
 let scratchModule: WasmQualityCoreModule | null = null;
@@ -102,31 +102,35 @@ export function prepareQualityEncoderRuntime(
 	const inputPixels = (length = QUALITY_TIER_PIXEL_COUNT) =>
 		new Uint32Array(memory.buffer, inputPointer, length);
 	const largeTierPixels = inputPixels(QUALITY_LARGE_TIER_PIXEL_COUNT);
-	for (let pixel = 0; pixel < 32768; pixel += 1) {
+	// Each frame has 65,536 pixels. Use one fewer than 32,768 colors
+	// so successive frames start at different points in the pattern.
+	const largePeriod = 32767;
+	for (let pixel = 0; pixel < largePeriod; pixel += 1) {
 		const cell = (pixel * 32429) & 32767;
 		const red = ((cell >> 10) << 3) | 4;
 		const green = (((cell >> 5) & 31) << 3) | 4;
 		const blue = ((cell & 31) << 3) | 4;
 		largeTierPixels[pixel] = 0xff000000 | (blue << 16) | (green << 8) | red;
 	}
-	repeatPattern(largeTierPixels, 32768);
+	repeatPattern(largeTierPixels, largePeriod);
+	// Fill the input buffer. Use several frames so the trial dictionary
+	// fits in the output buffer for the complete animation.
 	module.encode_rgba_quality_gif_constant_delay_scratch_from_input(
 		QUALITY_LARGE_TIER_PIXEL_COUNT * 4,
-		1001,
-		1000,
-		1,
+		512,
+		128,
+		16,
 		0,
 		0,
 		DEFAULT_ALPHA_THRESHOLD,
 		false,
-		false,
+		true,
 		false,
 	);
 
 	const tierPixels = inputPixels();
-	// Tier the split-pair histogram loop with one fixed opaque encode. The
-	// ordinary mixed-alpha preparation immediately below remains last so this
-	// does not displace its shared hot state.
+	// Prepare nearest-color mapping on the opaque split-pair image.
+	// Its scratch space can be reused by the mixed-alpha images below.
 	for (let pixel = 0; pixel < 2048 * 2; pixel += 1) {
 		const pair = pixel >> 1;
 		const split = pair % 4 === 2 ? pixel & 1 : 0;
@@ -147,7 +151,7 @@ export function prepareQualityEncoderRuntime(
 		DEFAULT_ALPHA_THRESHOLD,
 		false,
 		false,
-		false,
+		true,
 	);
 	// Tier the ordinary leading-opaque mixed-alpha scanner separately from the
 	// clear-canvas scanner below. Both feeds are source-independent and the
@@ -182,8 +186,7 @@ export function prepareQualityEncoderRuntime(
 		false,
 	);
 	fillHistogram(inputPixels(), 2048, 0);
-	// Prepare both compression methods on a full animation. A single
-	// pixel does not trigger optimized Wasm code for the dictionary.
+	// Prepare the dictionary on the first of four passes.
 	for (let iteration = 0; iteration < 4; iteration += 1) {
 		module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
 			QUALITY_TIER_PIXEL_COUNT * 4,
@@ -278,13 +281,14 @@ export function prepareQualityEncoderRuntime(
 		);
 	}
 
-	// Prepare the full exact palette scan with 256 distinct colors.
-	// The image below with long runs uses a different scan.
+	// Four copies of each of 256 colors prepare the dictionary for
+	// adjacent slots. The large sample uses the spread layout.
 	const fullPalette = inputPixels();
-	for (let pixel = 0; pixel < 256; pixel += 1) {
-		fullPalette[pixel] = 0xff000000 | (Math.imul(pixel, 16777619) & 0xffffff);
+	for (let pixel = 0; pixel < 1024; pixel += 1) {
+		fullPalette[pixel] =
+			0xff000000 | (Math.imul(pixel >>> 2, 16777619) & 0xffffff);
 	}
-	repeatPattern(fullPalette, 256);
+	repeatPattern(fullPalette, 1024);
 	module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
 		QUALITY_TIER_PIXEL_COUNT * 4,
 		128,
@@ -294,27 +298,32 @@ export function prepareQualityEncoderRuntime(
 		0,
 		DEFAULT_ALPHA_THRESHOLD,
 		false,
-		false,
+		true,
 		false,
 	);
 
-	const exactPixelCount = 64 * 64 * 12;
+	const exactPixelCount = 128 * 128 * 12;
 	const exactPixels = inputPixels(exactPixelCount);
 	const exactPalette = [
 		0xff20100c, 0xff30c4f5, 0xff6f47ef, 0xffb28a11, 0xffa0d606, 0xffffffff,
 		0xff5634a2, 0xff18b070,
 	];
-	for (let pixel = 0; pixel < exactPixelCount; pixel += 1) {
-		const x = pixel & 63;
-		const y = (pixel >> 6) & 63;
-		const frame = pixel >> 12;
-		exactPixels[pixel] = exactPalette[((x >> 3) + (y >> 3) + frame * 3) & 7]!;
+	// Keep the left half transparent. Two alternating frames prepare
+	// the change scan and the copy of a repeated overlay.
+	const period = 128 * 128 * 2;
+	for (let pixel = 0; pixel < period; pixel += 1) {
+		const x = pixel & 127;
+		const y = (pixel >> 7) & 127;
+		const frame = pixel >> 14;
+		exactPixels[pixel] =
+			x < 64 ? 0 : exactPalette[((x >> 3) + (y >> 3) + frame * 3) & 7]!;
 	}
+	repeatPattern(exactPixels, period);
 	for (let iteration = 0; iteration < 4; iteration += 1) {
 		module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
 			exactPixelCount * 4,
-			64,
-			64,
+			128,
+			128,
 			12,
 			0,
 			0,
@@ -326,8 +335,7 @@ export function prepareQualityEncoderRuntime(
 	}
 	// Keep the right quarter fixed. Changes at both corners would skip the
 	// row scan and leave the cropped image and fill paths unprepared.
-	const stablePixelCount = 128 * 128 * 12;
-	const stablePixels = inputPixels(stablePixelCount);
+	const stablePixels = inputPixels(exactPixelCount);
 	for (let pixel = 0; pixel < 128 * 128 * 3; pixel += 1) {
 		const x = pixel & 127;
 		const y = (pixel >> 7) & 127;
@@ -335,8 +343,9 @@ export function prepareQualityEncoderRuntime(
 		stablePixels[pixel] = exactPalette[((x >> 4) + (y >> 4) + frame) % 3]!;
 	}
 	repeatPattern(stablePixels, 128 * 128 * 3);
+	// Smallest mode prepares both compression methods on cropped frames.
 	module.encode_rgba_quality_low_res_constant_delay_scratch_from_input(
-		stablePixelCount * 4,
+		exactPixelCount * 4,
 		128,
 		128,
 		12,
@@ -344,7 +353,7 @@ export function prepareQualityEncoderRuntime(
 		0,
 		DEFAULT_ALPHA_THRESHOLD,
 		false,
-		false,
+		true,
 		false,
 	);
 }
@@ -636,7 +645,7 @@ function isSmallestMode(mode: GifEncodeMode | undefined): boolean {
 	throw new Error('Mode must be "fastest" or "smallest".');
 }
 
-function getFrameCount(
+export function getFrameCount(
 	frames: RgbaGifFrames,
 	frameByteSize: number,
 	requestedCount: number | undefined,
@@ -669,7 +678,7 @@ function getFrameCount(
 	return frames.length;
 }
 
-function copyFrames(
+export function copyFrames(
 	output: Uint8Array,
 	frames: RgbaGifFrames,
 	frameByteSize: number,
@@ -690,11 +699,11 @@ function copyFrames(
 	}
 }
 
-function isFrame(value: RgbaGifFrames): value is RgbaGifFrame {
+export function isFrame(value: RgbaGifFrames): value is RgbaGifFrame {
 	return value instanceof Uint8Array || value instanceof Uint8ClampedArray;
 }
 
-function asUint8Array(frame: RgbaGifFrame): Uint8Array {
+export function asUint8Array(frame: RgbaGifFrame): Uint8Array {
 	return frame instanceof Uint8Array
 		? frame
 		: new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength);

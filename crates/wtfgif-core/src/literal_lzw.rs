@@ -27,7 +27,40 @@ pub(crate) fn encode_indexed_literal_lzw_scratch_inner(
     })
 }
 
-pub(crate) fn encode_indexed_literal_lzw_scratch_from_input_inner(
+// Sampling selects the writer only. Each run code replaces at least one
+// literal at the same bit width. A bad prediction cannot increase the size.
+fn prefer_runs(pixels: &[u8], min_code_size: u8) -> bool {
+    let n = pixels.len();
+    if n < 32 || !(7..=8).contains(&min_code_size) {
+        return false;
+    }
+    if n < 8192 {
+        // On a short crop, four equal indices can justify a run.
+        let step = n / 4;
+        let flat = |i: usize| pixels[i..i + 4] == [pixels[i]; 4];
+        return u8::from(flat(step)) + u8::from(flat(2 * step)) + u8::from(flat(3 * step)) >= 2;
+    }
+    // The byte-aligned writer is faster on large, low-color images.
+    // For nine-bit codes, require long runs across the image. A border
+    // alone does not tell us how much detail there is in the center.
+    if min_code_size == 7 {
+        return false;
+    }
+    let step = n / 13;
+    let mut misses = 0;
+    for i in 1..=12 {
+        let start = i * step;
+        if pixels[start..start + 48] != [pixels[start]; 48] {
+            misses += 1;
+            if misses > 2 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+pub(crate) fn encode_indexed_lzw_scratch_from_input_inner(
     length: usize,
     min_code_size: u8,
     color_count: usize,
@@ -41,6 +74,15 @@ pub(crate) fn encode_indexed_literal_lzw_scratch_from_input_inner(
         let index_stream =
             unsafe { std::slice::from_raw_parts(input.as_ptr().cast::<u8>(), length) };
         output.clear();
+        if prefer_runs(index_stream, min_code_size)
+            && (1..=1usize << min_code_size).contains(&color_count)
+        {
+            if !indices_fit_color_count(index_stream, color_count) {
+                return Err("Pixel index out of range".to_string());
+            }
+            compact::write_indexed_runs(output, index_stream, min_code_size);
+            return Ok(output.len());
+        }
         output.reserve(index_stream.len() / 2 + 16);
         encode_indexed_literal_lzw_direct_to(output, index_stream, min_code_size, color_count)?;
         Ok(output.len())
@@ -55,15 +97,7 @@ pub(crate) fn encode_indexed_literal_lzw_to(
     color_count: usize,
     compressed: &mut Vec<u8>,
 ) -> Result<(), String> {
-    if !(2..=8).contains(&min_code_size) {
-        return Err(format!("Invalid LZW minimum code size {min_code_size}"));
-    }
-    if color_count == 0 || color_count > 256 {
-        return Err("Invalid color count".to_string());
-    }
-    if index_stream.is_empty() {
-        return Err("Indexed pixel stream is empty".to_string());
-    }
+    check_literal_input(index_stream, min_code_size, color_count)?;
     let code_size = usize::from(min_code_size) + 1;
     let literals_per_clear = (1usize << min_code_size) - 2;
     let estimated_bytes = index_stream
@@ -154,6 +188,9 @@ pub(crate) fn encode_indexed_literal_lzw_direct_to_impl<const VALIDATE: bool>(
             color_count,
         );
     }
+    if VALIDATE {
+        check_literal_input(index_stream, min_code_size, color_count)?;
+    }
     output.push(min_code_size);
     let compressed_start = output.len();
     encode_indexed_literal_codes_raw(output, index_stream, min_code_size, color_count)?;
@@ -194,7 +231,7 @@ pub(crate) fn encode_six_bit_literal_lzw_direct_to<const VALIDATE: bool>(
     const EOI: u16 = 33;
     const LITERALS_PER_CLEAR: usize = 30;
     let clear_count = index_stream.len().div_ceil(LITERALS_PER_CLEAR);
-    let raw_length = ((index_stream.len() + clear_count + 1) * CODE_SIZE).div_ceil(8);
+    let raw_length = packed_code_bytes(index_stream.len() + clear_count + 1, CODE_SIZE);
     let block_count = raw_length.div_ceil(255);
     let output_start = output.len();
     resize_output_uninitialized(output, output_start + 2 + block_count + raw_length);
@@ -279,7 +316,7 @@ pub(crate) fn encode_seven_bit_literal_lzw_direct_to<const VALIDATE: bool>(
     const EOI: u16 = 65;
     const LITERALS_PER_CLEAR: usize = 62;
     let clear_count = index_stream.len().div_ceil(LITERALS_PER_CLEAR);
-    let raw_length = ((index_stream.len() + clear_count + 1) * CODE_SIZE).div_ceil(8);
+    let raw_length = packed_code_bytes(index_stream.len() + clear_count + 1, CODE_SIZE);
     let block_count = raw_length.div_ceil(255);
     let output_start = output.len();
     resize_output_uninitialized(output, output_start + 2 + block_count + raw_length);
@@ -431,8 +468,19 @@ impl DirectGifSubblockWriter<'_> {
         self.raw_position += 1;
     }
 
+    // Seven 9-bit codes fill seven or eight bytes. Keep the high bits
+    // of the last code for the next byte.
+    #[inline(always)]
+    fn write_63_bits(&mut self, bits: &mut u64, bit_count: &mut usize, packed: u64) {
+        let total = *bit_count + 63;
+        self.write_fixed_u64(*bits | (packed << *bit_count), total / 8);
+        *bit_count = total % 8;
+        *bits = packed >> (63 - *bit_count);
+    }
+
     #[inline(always)]
     pub(crate) fn write_fixed_u64(&mut self, mut value: u64, length: usize) {
+        debug_assert!(length <= 8);
         if length > self.block_remaining {
             for _ in 0..length {
                 self.write_byte(value as u8);
@@ -440,37 +488,20 @@ impl DirectGifSubblockWriter<'_> {
             }
             return;
         }
-        if length == 8 {
-            // The common literal packer writes complete eight-byte chunks.
-            // Store them directly when the chunk stays inside the current
-            // GIF sub-block; crossing a boundary still uses the byte-wise
-            // fallback above so the length marker cannot be overwritten.
+        if length >= 7 && self.block_remaining >= 8 {
+            // SAFETY: The output includes all data bytes and a terminator.
+            // For seven bytes, the next write replaces the spare byte.
+            // The block has room for all eight bytes before its next header.
+            debug_assert!(self.position + 8 <= self.output.len());
             unsafe {
                 std::ptr::write_unaligned(
                     self.output.as_mut_ptr().add(self.position).cast::<u64>(),
                     value.to_le(),
                 );
             }
-            self.position += 8;
-            self.block_remaining -= 8;
-            self.raw_position += 8;
-            return;
-        }
-        if length == 7 && self.block_remaining >= 8 {
-            // A seven-byte literal group has one more raw byte available in
-            // this sub-block. Store the whole u64 and advance only seven
-            // bytes; the next write overwrites the eighth byte. This keeps
-            // the common non-boundary path on the same unaligned-store fast
-            // path as eight-byte groups.
-            unsafe {
-                std::ptr::write_unaligned(
-                    self.output.as_mut_ptr().add(self.position).cast::<u64>(),
-                    value.to_le(),
-                );
-            }
-            self.position += 7;
-            self.block_remaining -= 7;
-            self.raw_position += 7;
+            self.position += length;
+            self.raw_position += length;
+            self.block_remaining -= length;
             return;
         }
         let bytes = value.to_le_bytes();
@@ -513,7 +544,7 @@ pub(crate) fn encode_four_bit_literal_lzw_direct_to<const VALIDATE: bool>(
     }
 
     let clear_count = index_stream.len().div_ceil(6);
-    let raw_length = ((index_stream.len() + clear_count + 1) * 4).div_ceil(8);
+    let raw_length = packed_code_bytes(index_stream.len() + clear_count + 1, 4);
     let block_count = raw_length.div_ceil(255);
     let output_start = output.len();
     resize_output_uninitialized(output, output_start + 2 + block_count + raw_length);
@@ -617,87 +648,15 @@ pub(crate) fn encode_nine_bit_literal_lzw_direct_to<const VALIDATE: bool>(
         return Err("Pixel index out of range".to_string());
     }
 
-    let clear_count = index_stream.len().div_ceil(254);
-    let raw_length = index_stream
-        .len()
-        .checked_add(clear_count)
-        .and_then(|codes| codes.checked_add(1))
-        .and_then(|codes| codes.checked_mul(9))
-        .ok_or_else(|| "Encoded GIF size overflow".to_string())?
-        .div_ceil(8);
-    let block_count = raw_length.div_ceil(255);
-    let output_start = output.len();
-    resize_output_uninitialized(output, output_start + 2 + block_count + raw_length + 8);
-    output[output_start] = 8;
-    let mut writer = DirectGifSubblockWriter {
-        output: &mut output[output_start..],
-        position: 2,
-        block_remaining: 255,
-        raw_position: 0,
-    };
-    let mut bits = 0u64;
-    let mut bit_count = 0usize;
-
-    for literals in index_stream.chunks(254) {
-        append_nine_bit_literal_code_to_direct(&mut writer, &mut bits, &mut bit_count, 256);
-
-        let mut groups = literals.chunks_exact(7);
-        for group in &mut groups {
-            let packed = u64::from(group[0])
-                | (u64::from(group[1]) << 9)
-                | (u64::from(group[2]) << 18)
-                | (u64::from(group[3]) << 27)
-                | (u64::from(group[4]) << 36)
-                | (u64::from(group[5]) << 45)
-                | (u64::from(group[6]) << 54);
-            let combined = bits | (packed << bit_count);
-            let total_bits = bit_count + 63;
-            if total_bits >= 64 {
-                writer.write_fixed_u64(combined, 8);
-                bits = if bit_count == 0 {
-                    0
-                } else {
-                    packed >> (64 - bit_count)
-                };
-                bit_count = total_bits - 64;
-            } else {
-                debug_assert_eq!(bit_count, 0);
-                writer.write_fixed_u64(combined, 7);
-                bits = combined >> 56;
-                bit_count = total_bits - 56;
-            }
-        }
-        for &pixel in groups.remainder() {
-            append_nine_bit_literal_code_to_direct(
-                &mut writer,
-                &mut bits,
-                &mut bit_count,
-                u16::from(pixel),
-            );
-        }
-    }
-    append_nine_bit_literal_code_to_direct(&mut writer, &mut bits, &mut bit_count, 257);
-    while bit_count > 0 {
-        writer.write_byte(bits as u8);
-        bits >>= 8;
-        bit_count = bit_count.saturating_sub(8);
-    }
-    debug_assert_eq!(writer.raw_position, raw_length);
-
-    let mut raw_offset = 0usize;
-    for block in 0..block_count {
-        let length = (raw_length - raw_offset).min(255);
-        unsafe {
-            output
-                .as_mut_ptr()
-                .add(output_start + 1 + block * 256)
-                .write(length as u8);
-        }
-        raw_offset += length;
-    }
-    let final_length = output_start + 2 + block_count + raw_length;
-    output[final_length - 1] = 0;
-    output.truncate(final_length);
+    // Pack the codes in one pass. Then insert one length byte per block.
+    // This avoids a block boundary check for each group of seven codes.
+    output.reserve(literal_lzw_block_size(index_stream.len(), 8)? + 8);
+    output.push(8);
+    output.push(0); // First block length.
+    let start = output.len();
+    encode_nine_bit_literal_codes(output, index_stream)?;
+    // SAFETY: The writer filled the raw stream within the reserved space.
+    unsafe { frame_sub_blocks(output, start, output.len() - start) };
     Ok(())
 }
 
@@ -801,22 +760,7 @@ pub(crate) fn encode_nine_bit_literal_lzw_palette_mapped_to(
                 | (u64::from(code4) << 36)
                 | (u64::from(code5) << 45)
                 | (u64::from(code6) << 54);
-            let combined = bits | (packed_codes << bit_count);
-            let total_bits = bit_count + 63;
-            if total_bits >= 64 {
-                writer.write_fixed_u64(combined, 8);
-                bits = if bit_count == 0 {
-                    0
-                } else {
-                    packed_codes >> (64 - bit_count)
-                };
-                bit_count = total_bits - 64;
-            } else {
-                debug_assert_eq!(bit_count, 0);
-                writer.write_fixed_u64(combined, 7);
-                bits = combined >> 56;
-                bit_count = total_bits - 56;
-            }
+            writer.write_63_bits(&mut bits, &mut bit_count, packed_codes);
             pixel_index += 7;
         }
         while pixel_index < chunk_end {
@@ -908,8 +852,7 @@ pub(crate) fn append_nine_bit_literal_code_to_direct(
     }
 }
 
-pub(crate) fn encode_indexed_literal_codes_raw(
-    output: &mut Vec<u8>,
+fn check_literal_input(
     index_stream: &[u8],
     min_code_size: u8,
     color_count: usize,
@@ -926,6 +869,38 @@ pub(crate) fn encode_indexed_literal_codes_raw(
     if !indices_fit_color_count(index_stream, color_count) {
         return Err("Pixel index out of range".to_string());
     }
+    Ok(())
+}
+
+// Pack four pairs of two-bit indices. Each pair starts with clear code 4.
+// Each clear and its two literals occupy nine bits.
+#[inline(always)]
+fn pack_four_two_bit_pairs(bytes: &[u8]) -> u64 {
+    let word = u64::from_le_bytes(bytes.try_into().unwrap());
+    let pairs = ((word & 0x0003_0003_0003_0003) << 3) | ((word & 0x0300_0300_0300_0300) >> 2);
+    let groups = (pairs & 0x0000_00ff_0000_00ff) | ((pairs & 0x00ff_0000_00ff_0000) >> 7);
+    const CLEARS: u64 = 4 | (4 << 9) | (4 << 18) | (4 << 27);
+    (groups & 0x3_ffff) | ((groups >> 32) << 18) | CLEARS
+}
+
+// Each four-bit index occupies the low bits of a byte. Close the gaps
+// in three steps to put eight five-bit literal codes in the low 40 bits.
+#[inline(always)]
+fn pack_eight_five_bit_codes(bytes: &[u8]) -> u64 {
+    let word = u64::from_le_bytes(bytes.try_into().unwrap());
+    let pairs = (word & 0x000f_000f_000f_000f) | ((word & 0x0f00_0f00_0f00_0f00) >> 3);
+    let groups = (pairs & 0x0000_03ff_0000_03ff) | ((pairs & 0x03ff_0000_03ff_0000) >> 6);
+    (groups & 0xf_ffff) | ((groups >> 32) << 20)
+}
+
+// Both callers check the palette and indices or receive them from the
+// local quantizer. Keep the short tail on the same code writer for all widths.
+fn encode_indexed_literal_codes_raw(
+    output: &mut Vec<u8>,
+    index_stream: &[u8],
+    min_code_size: u8,
+    color_count: usize,
+) -> Result<(), String> {
     let clear = 1usize << min_code_size;
     let eoi = clear + 1;
     let code_size = usize::from(min_code_size) + 1;
@@ -934,9 +909,6 @@ pub(crate) fn encode_indexed_literal_codes_raw(
     let mut bits = 0u64;
     let mut bit_count = 0usize;
 
-    if min_code_size == 2 {
-        return encode_two_bit_literal_codes(output, index_stream, color_count);
-    }
     if min_code_size == 3 {
         return encode_four_bit_literal_codes(output, index_stream);
     }
@@ -946,16 +918,44 @@ pub(crate) fn encode_indexed_literal_codes_raw(
     if min_code_size == 8 {
         return encode_nine_bit_literal_codes(output, index_stream);
     }
-    if min_code_size == 4 && color_count == 16 {
-        return encode_five_bit_literal_codes(output, index_stream);
-    }
     if min_code_size == 5 && color_count == 32 {
         return encode_six_bit_literal_codes(output, index_stream);
     }
     if min_code_size == 6 && color_count == 64 {
         return encode_seven_bit_literal_codes(output, index_stream);
     }
-    for literals in index_stream.chunks(literals_per_clear) {
+    let remaining = if min_code_size == 2 {
+        // Eight groups of three 3-bit codes occupy exactly nine bytes.
+        let (groups, rest) = index_stream.as_chunks::<16>();
+        for group in groups {
+            let first = pack_four_two_bit_pairs(&group[..8]);
+            let last = pack_four_two_bit_pairs(&group[8..]);
+            output.extend_from_slice(&(first | (last << 36)).to_le_bytes());
+            output.push((last >> 28) as u8);
+        }
+        rest
+    } else if min_code_size == 4 && color_count <= 16 {
+        // A clear and 14 literals need 75 bits. The two reads overlap by
+        // two indices, so discard ten bits from the second group.
+        let (groups, rest) = index_stream.as_chunks::<14>();
+        for group in groups {
+            let first = pack_eight_five_bit_codes(&group[..8]);
+            let last = pack_eight_five_bit_codes(&group[6..]) >> 10;
+            let low = bits | ((16 | (first << 5) | (last << 45)) << bit_count);
+            let high = last >> (19 - bit_count);
+            output.extend_from_slice(&low.to_le_bytes());
+            output.push(high as u8);
+            if bit_count >= 5 {
+                output.push((high >> 8) as u8);
+            }
+            bit_count = (bit_count + 75) % 8;
+            bits = last >> (30 - bit_count);
+        }
+        rest
+    } else {
+        index_stream
+    };
+    for literals in remaining.chunks(literals_per_clear) {
         emit_raw_lzw_code(output, &mut bits, &mut bit_count, code_size, clear);
         for &pixel in literals {
             emit_raw_lzw_code(
@@ -984,17 +984,17 @@ pub(crate) fn indices_fit_color_count(index_stream: &[u8], color_count: usize) -
     if color_count.is_power_of_two() {
         let invalid_bits = !(color_count as u8 - 1);
         let invalid_mask = u64::from(invalid_bits) * 0x0101_0101_0101_0101;
-        let mut chunks = index_stream.chunks_exact(8);
-        for chunk in &mut chunks {
-            let packed = u64::from_le_bytes(chunk.try_into().unwrap());
-            if packed & invalid_mask != 0 {
-                return false;
-            }
+        // A power-of-two palette permits the same low bits in every index.
+        // OR all words so the loop needs no branch for each group of eight.
+        let (words, rest) = index_stream.as_chunks::<8>();
+        let mut used = 0u64;
+        for &word in words {
+            used |= u64::from_le_bytes(word);
         }
-        return chunks
-            .remainder()
-            .iter()
-            .all(|&pixel| usize::from(pixel) < color_count);
+        if used & invalid_mask != 0 {
+            return false;
+        }
+        return rest.iter().all(|&pixel| usize::from(pixel) < color_count);
     }
     index_stream
         .iter()
@@ -1018,7 +1018,7 @@ pub(crate) fn encode_four_bit_literal_codes(
     index_stream: &[u8],
 ) -> Result<(), String> {
     let clear_count = index_stream.len().div_ceil(6);
-    let raw_length = ((index_stream.len() + clear_count + 1) * 4).div_ceil(8);
+    let raw_length = packed_code_bytes(index_stream.len() + clear_count + 1, 4);
     let output_start = output.len();
     resize_output_uninitialized(output, output_start + raw_length);
     let output_pointer = unsafe { output.as_mut_ptr().add(output_start) };
@@ -1117,7 +1117,7 @@ pub(crate) fn encode_fixed_width_literal_codes<const CODE_BITS: usize>(
     literals_per_clear: usize,
 ) -> Result<(), String> {
     let clear_count = index_stream.len().div_ceil(literals_per_clear);
-    let raw_length = ((index_stream.len() + clear_count + 1) * CODE_BITS).div_ceil(8);
+    let raw_length = packed_code_bytes(index_stream.len() + clear_count + 1, CODE_BITS);
     let output_start = output.len();
     resize_output_uninitialized(output, output_start + raw_length);
     let output_pointer = unsafe { output.as_mut_ptr().add(output_start) };
@@ -1196,116 +1196,6 @@ pub(crate) fn encode_six_bit_literal_codes(
     encode_fixed_width_literal_codes::<6>(output, index_stream, 32, 33, 30)
 }
 
-pub(crate) const fn build_five_bit_pair_table() -> [u16; 4096] {
-    let mut table = [0u16; 4096];
-    let mut index = 0usize;
-    while index < table.len() {
-        table[index] = ((index & 0x0f) | (((index >> 8) & 0x0f) << 5)) as u16;
-        index += 1;
-    }
-    table
-}
-
-pub(crate) static FIVE_BIT_PAIR_TABLE: [u16; 4096] = build_five_bit_pair_table();
-
-#[inline(always)]
-pub(crate) unsafe fn five_bit_pair(input: *const u8) -> u64 {
-    let index = u16::from_le(unsafe { input.cast::<u16>().read_unaligned() }) as usize;
-    u64::from(*unsafe { FIVE_BIT_PAIR_TABLE.get_unchecked(index) })
-}
-
-pub(crate) fn encode_five_bit_literal_codes(
-    output: &mut Vec<u8>,
-    index_stream: &[u8],
-) -> Result<(), String> {
-    let clear_count = index_stream.len().div_ceil(14);
-    let raw_length = ((index_stream.len() + clear_count + 1) * 5).div_ceil(8);
-    let output_start = output.len();
-    resize_output_uninitialized(output, output_start + raw_length);
-    let output_pointer = unsafe { output.as_mut_ptr().add(output_start) };
-    let input_pointer = index_stream.as_ptr();
-    let mut output_position = 0usize;
-    let mut bits = 0u64;
-    let mut bit_count = 0usize;
-    let full_group_count = index_stream.len() / 14;
-    for group in 0..full_group_count {
-        let literals = unsafe { input_pointer.add(group * 14) };
-        bits |= 16u64 << bit_count;
-        bit_count += 5;
-        while bit_count >= 8 {
-            unsafe { output_pointer.add(output_position).write(bits as u8) };
-            output_position += 1;
-            bits >>= 8;
-            bit_count -= 8;
-        }
-
-        let first = unsafe {
-            five_bit_pair(literals)
-                | (five_bit_pair(literals.add(2)) << 10)
-                | (five_bit_pair(literals.add(4)) << 20)
-                | (five_bit_pair(literals.add(6)) << 30)
-        };
-        let combined = bits | (first << bit_count);
-        let first_bytes = combined.to_le_bytes();
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                first_bytes.as_ptr(),
-                output_pointer.add(output_position),
-                5,
-            )
-        };
-        output_position += 5;
-        bits = combined >> 40;
-
-        let second = unsafe {
-            five_bit_pair(literals.add(8))
-                | (five_bit_pair(literals.add(10)) << 10)
-                | (five_bit_pair(literals.add(12)) << 20)
-        };
-        bits |= second << bit_count;
-        bit_count += 30;
-        while bit_count >= 8 {
-            unsafe { output_pointer.add(output_position).write(bits as u8) };
-            output_position += 1;
-            bits >>= 8;
-            bit_count -= 8;
-        }
-    }
-
-    let remainder = &index_stream[full_group_count * 14..];
-    if !remainder.is_empty() {
-        bits |= 16u64 << bit_count;
-        bit_count += 5;
-        while bit_count >= 8 {
-            unsafe { output_pointer.add(output_position).write(bits as u8) };
-            output_position += 1;
-            bits >>= 8;
-            bit_count -= 8;
-        }
-        for &pixel in remainder {
-            bits |= u64::from(pixel) << bit_count;
-            bit_count += 5;
-            while bit_count >= 8 {
-                unsafe { output_pointer.add(output_position).write(bits as u8) };
-                output_position += 1;
-                bits >>= 8;
-                bit_count -= 8;
-            }
-        }
-    }
-
-    bits |= 17u64 << bit_count;
-    bit_count += 5;
-    while bit_count > 0 {
-        unsafe { output_pointer.add(output_position).write(bits as u8) };
-        output_position += 1;
-        bits >>= 8;
-        bit_count = bit_count.saturating_sub(8);
-    }
-    debug_assert_eq!(output_position, raw_length);
-    Ok(())
-}
-
 pub(crate) fn encode_seven_bit_literal_codes(
     output: &mut Vec<u8>,
     index_stream: &[u8],
@@ -1372,7 +1262,7 @@ pub(crate) fn encode_nine_bit_literal_codes(
     let writable_length = raw_length
         .checked_add(8)
         .ok_or_else(|| "Encoded GIF size overflow".to_string())?;
-    resize_output_uninitialized(output, output_start + writable_length);
+    output.reserve(writable_length);
     let output_pointer = unsafe { output.as_mut_ptr().add(output_start) };
     let mut output_position = 0usize;
     let mut bits = 0u64;
@@ -1387,45 +1277,33 @@ pub(crate) fn encode_nine_bit_literal_codes(
             256,
         );
 
-        let mut groups = literals.chunks_exact(7);
-        for group in &mut groups {
-            let packed = u64::from(group[0])
-                | (u64::from(group[1]) << 9)
-                | (u64::from(group[2]) << 18)
-                | (u64::from(group[3]) << 27)
-                | (u64::from(group[4]) << 36)
-                | (u64::from(group[5]) << 45)
-                | (u64::from(group[6]) << 54);
+        // Read eight indices and use the low seven. Insert a zero bit
+        // after each index in three steps. The next read reuses index 8.
+        const LOW_PAIRS: u64 = 0xffff | (0xffff << 36);
+        const LOW_BYTES: u64 = 0xff | (0xff << 18) | (0xff << 36) | (0xff << 54);
+        let mut rest = literals;
+        while let Some(&octet) = rest.first_chunk::<8>() {
+            rest = &rest[7..];
+            let packed = u64::from_le_bytes(octet);
+            let packed = (packed & 0xffff_ffff) | ((packed & 0x00ff_ffff_0000_0000) << 4);
+            let packed = (packed & LOW_PAIRS) | ((packed & !LOW_PAIRS) << 2);
+            let packed = (packed & LOW_BYTES) | ((packed & !LOW_BYTES) << 1);
+
+            // The buffer includes eight spare bytes. When only seven bytes
+            // are complete, the next store replaces the last byte.
             let combined = bits | (packed << bit_count);
-            let total_bits = bit_count + 63;
-            if total_bits >= 64 {
-                unsafe {
-                    output_pointer
-                        .add(output_position)
-                        .cast::<u64>()
-                        .write_unaligned(combined.to_le());
-                };
-                output_position += 8;
-                bits = if bit_count == 0 {
-                    0
-                } else {
-                    packed >> (64 - bit_count)
-                };
-                bit_count = total_bits - 64;
-            } else {
-                debug_assert_eq!(bit_count, 0);
-                unsafe {
-                    output_pointer
-                        .add(output_position)
-                        .cast::<u64>()
-                        .write_unaligned(combined.to_le());
-                };
-                output_position += 7;
-                bits = combined >> 56;
-                bit_count = total_bits - 56;
-            }
+            let total = bit_count + 63;
+            unsafe {
+                output_pointer
+                    .add(output_position)
+                    .cast::<u64>()
+                    .write_unaligned(combined.to_le())
+            };
+            output_position += total / 8;
+            bit_count = total % 8;
+            bits = packed >> (63 - bit_count);
         }
-        for &pixel in groups.remainder() {
+        for &pixel in rest {
             append_nine_bit_literal_code(
                 output_pointer,
                 &mut output_position,
@@ -1449,7 +1327,8 @@ pub(crate) fn encode_nine_bit_literal_codes(
         bit_count = bit_count.saturating_sub(8);
     }
     debug_assert_eq!(output_position, raw_length);
-    output.truncate(output_start + raw_length);
+    // SAFETY: The stores above initialized the raw bytes. Leave the spare bytes outside the vector.
+    unsafe { output.set_len(output_start + output_position) };
     Ok(())
 }
 
@@ -1484,8 +1363,7 @@ where
         return Err("Indexed pixel stream is empty".to_string());
     }
     let pair_count = pixel_count / 2;
-    let raw_bit_length = pair_count * 9 + usize::from(!pixel_count.is_multiple_of(2)) * 6 + 3;
-    let raw_length = raw_bit_length.div_ceil(8);
+    let raw_length = packed_code_bytes(pixel_count + pixel_count.div_ceil(2) + 1, 3);
     let block_count = raw_length.div_ceil(255);
     let output_start = output.len();
     let output_length = output_start + 2 + block_count + raw_length;
@@ -1509,22 +1387,7 @@ where
                 u64::from(next_index().ok_or_else(|| "Indexed pixel stream is empty".to_string())?);
             packed |= (4 | (first << 3) | (second << 6)) << (pair * 9);
         }
-        let combined = bits | (packed << bit_count);
-        let total_bits = bit_count + 63;
-        if total_bits >= 64 {
-            writer.write_fixed_u64(combined, 8);
-            bits = if bit_count == 0 {
-                0
-            } else {
-                packed >> (64 - bit_count)
-            };
-            bit_count = total_bits - 64;
-        } else {
-            debug_assert_eq!(bit_count, 0);
-            writer.write_fixed_u64(combined, 7);
-            bits = combined >> 56;
-            bit_count = total_bits - 56;
-        }
+        writer.write_63_bits(&mut bits, &mut bit_count, packed);
         remaining_pairs -= 7;
     }
     while remaining_pairs > 0 {
@@ -1588,7 +1451,7 @@ where
     const EOI: u16 = 17;
     const LITERALS_PER_CLEAR: usize = 14;
     let clear_count = pixel_count.div_ceil(LITERALS_PER_CLEAR);
-    let raw_length = ((pixel_count + clear_count + 1) * CODE_BITS).div_ceil(8);
+    let raw_length = packed_code_bytes(pixel_count + clear_count + 1, CODE_BITS);
     let block_count = raw_length.div_ceil(255);
     let output_start = output.len();
     resize_output_uninitialized(output, output_start + 2 + block_count + raw_length + 8);
@@ -1827,101 +1690,6 @@ pub(crate) fn encode_rgba_five_bit_literal_frame_to(
     if invalid_alpha || invalid_palette {
         return Err(RGBA_DELTA_FALLBACK.to_string());
     }
-    Ok(())
-}
-
-pub(crate) fn encode_two_bit_literal_codes(
-    output: &mut Vec<u8>,
-    index_stream: &[u8],
-    _color_count: usize,
-) -> Result<(), String> {
-    let pair_count = index_stream.len() / 2;
-    let raw_bit_length =
-        pair_count * 9 + usize::from(!index_stream.len().is_multiple_of(2)) * 6 + 3;
-    let raw_length = raw_bit_length.div_ceil(8);
-    let output_start = output.len();
-    resize_output_uninitialized(output, output_start + raw_length);
-    let output_pointer = unsafe { output.as_mut_ptr().add(output_start) };
-    let mut output_position = 0usize;
-    let mut bits = 0u64;
-    let mut bit_count = 0usize;
-    let mut groups = index_stream.chunks_exact(14);
-    for group in &mut groups {
-        let mut packed = 0u64;
-        for pair in 0..7 {
-            let first = usize::from(group[pair * 2]);
-            let second = usize::from(group[pair * 2 + 1]);
-            let reset_group = 4 | (first << 3) | (second << 6);
-            packed |= (reset_group as u64) << (pair * 9);
-        }
-
-        let combined = bits | (packed << bit_count);
-        let total_bits = bit_count + 63;
-        if total_bits >= 64 {
-            let bytes = combined.to_le_bytes();
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    bytes.as_ptr(),
-                    output_pointer.add(output_position),
-                    8,
-                )
-            };
-            output_position += 8;
-            bits = packed >> (64 - bit_count);
-            bit_count = total_bits - 64;
-        } else {
-            let bytes = combined.to_le_bytes();
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    bytes.as_ptr(),
-                    output_pointer.add(output_position),
-                    7,
-                )
-            };
-            output_position += 7;
-            bits = combined >> 56;
-            bit_count = total_bits - 56;
-        }
-    }
-
-    let remainder = groups.remainder();
-    let mut index = 0usize;
-    while index + 1 < remainder.len() {
-        let first = usize::from(remainder[index]);
-        let second = usize::from(remainder[index + 1]);
-        // Each reset group is CLEAR, literal, literal: three 3-bit codes.
-        bits |= ((4 | (first << 3) | (second << 6)) as u64) << bit_count;
-        bit_count += 9;
-        if bit_count >= 32 {
-            let bytes = (bits as u32).to_le_bytes();
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    bytes.as_ptr(),
-                    output_pointer.add(output_position),
-                    4,
-                )
-            };
-            output_position += 4;
-            bits >>= 32;
-            bit_count -= 32;
-        }
-        index += 2;
-    }
-    if index < remainder.len() {
-        let pixel = usize::from(remainder[index]);
-        bits |= ((4 | (pixel << 3)) as u64) << bit_count;
-        bit_count += 6;
-    }
-    // EOI is code 5 at the unchanged 3-bit width.
-    bits |= 5u64 << bit_count;
-    bit_count += 3;
-    while bit_count > 0 {
-        unsafe { output_pointer.add(output_position).write(bits as u8) };
-        output_position += 1;
-        bits >>= 8;
-        bit_count = bit_count.saturating_sub(8);
-    }
-    debug_assert_eq!(output_position, raw_length);
     Ok(())
 }
 

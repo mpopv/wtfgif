@@ -137,6 +137,27 @@ function compressedFrameBytes(gif: Uint8Array): Uint8Array[] {
 }
 
 describe("CompiledGif", () => {
+	test("keeps loop fields after an image that needs a new control", () => {
+		const source = createGif({ delays: [0, 7] });
+		const loop = createGif({ loop: 2 }).slice(19, 38);
+		const secondControl = findSequence(source, [0x21, 0xf9, 4]);
+		const bytes = insertBytes(source, secondControl, loop);
+		const compiled = compileGif(bytes);
+		const edited = compiled.withLoop(513);
+		for (const [output, expected] of [
+			[edited.toUint8Array(), [0, 7]],
+			[edited.withDelays([5, 258]).toUint8Array(), [5, 258]],
+		] as const) {
+			const result = compileGif(output);
+			expect(result.loopCount).toBe(513);
+			expect(result.delays).toEqual(expected);
+			expect(compressedFrameBytes(output)).toEqual(
+				compressedFrameBytes(source),
+			);
+		}
+		expect(compiled.toUint8Array()).toEqual(bytes);
+	});
+
 	test("retimes existing controls without changing pixels or compressed data", () => {
 		const source = createGif({ loop: 3 });
 		const firstControl = findSequence(source, [0x21, 0xf9, 0x04]);

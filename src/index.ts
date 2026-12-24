@@ -33,6 +33,20 @@ import {
 	type WasmWebModule,
 } from "./wasm/runtime";
 
+// Prepare the JavaScript writer and parser at import. A single pixel does not load Wasm.
+{
+	const bytes = new Uint8Array(64);
+	const writer = new GifWriter(bytes, 1, 1, {
+		palette: [0, 0xffffff],
+		loop: 0,
+	});
+	writer.addFrameDelta(new Uint8Array(1), { delay: 1 });
+	compileGif(bytes.subarray(0, writer.end()))
+		.withDelays(1)
+		.withLoop(1)
+		.toUint8Array();
+}
+
 const bindPublicWasmApi = () => {
 	const wasmCore = getWasmCoreModule();
 	setWasmEncodeCoreModule(wasmCore);

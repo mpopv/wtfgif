@@ -2,6 +2,35 @@
 
 All notable changes to wtfgif are documented here.
 
+## 3.5.1 - 2026-12-24
+
+- Keep the correct pixels after partial updates, temporary overlays and
+  transparent frames. A loop can require a larger first image to clear
+  the canvas. Keep the complete output buffer until `end()` returns.
+- Stop dictionary compression when the number of different pixel pairs
+  proves that a literal stream will use fewer bytes.
+- Reuse compressed images for repeated local frames, independent frames
+  and temporary overlays. Check the input before each copy. Keep the
+  delay for each frame.
+- Stop counting runs when even the shortest possible stream cannot save
+  bytes. Write long initial runs and single pixels directly. Use shorter codes
+  when a rectangle uses only the low indices of its palette.
+- Check for pixel changes and transparency in the same row scan.
+  Compare groups of indexed pixels even when rows start at odd offsets.
+- Use a separate dictionary loop when all indices are in the range 0 to 15.
+  Each possible index has its own slot for a given prefix.
+- Combine the color sums of adjacent pixels when both use the same
+  histogram cell. Keep the same palette and pixel colors.
+- Pack more indices per write. Reuse the indices of identical rows when
+  the encoder uses a local palette. Check all bytes before reusing a row.
+- Prevent color sums from overflowing during rounding on large images.
+  Calculate compressed lengths in bytes to avoid a 32-bit bit count overflow.
+- Change frame delays and loop counts with fewer copies of the GIF data.
+- Prepare more compression and color mapping code during initialization.
+  This increases startup time and initial memory use. Split the large sample
+  into 16 frames to reuse the input buffer.
+  Call `initializeWasmGlobally()` before the first request.
+
 ## 3.5.0 - 2026-12-20
 
 - Speed up dictionary compression. The encoder checks one of 16 slots per

@@ -20,12 +20,14 @@ impl ColorIndexTable {
     #[inline(always)]
     fn first_slot(&self, key: u32) -> usize {
         let hash = key.wrapping_mul(2_654_435_761);
-        if self.mask == LARGE_COLOR_INDEX_CAP - 1 {
-            // The high bits include all three color channels.
-            (hash >> (u32::BITS - LARGE_COLOR_INDEX_CAP.ilog2())) as usize
-        } else {
-            hash as usize & self.mask
+        // The encoder-only build maps quantized colors faster with the low
+        // bits. The full build can omit the branch for small tables.
+        #[cfg(feature = "encode-only")]
+        if self.mask != LARGE_COLOR_INDEX_CAP - 1 {
+            return hash as usize & self.mask;
         }
+        // The high bits include all three channels in the exact scan.
+        ((hash >> (u32::BITS - LARGE_COLOR_INDEX_CAP.ilog2())) as usize) & self.mask
     }
 
     pub(crate) const fn empty() -> Self {
@@ -891,9 +893,66 @@ pub(crate) fn encode_rgba_local_palette_gif_inner(
     output.extend_from_slice(&[0, 0, 0]);
     write_loop_extension(&mut output, loop_count);
 
-    for (frame_index, frame) in rgba_stream.chunks_exact(frame_bytes).enumerate() {
-        let (palette, indexed, transparent_index) =
-            index_rgba_frames_with_quantization(frame, &[], alpha_threshold, quantization)?;
+    // A local image has its own palette. Reuse the last two images
+    // when the complete RGBA input matches. The first and last pixels
+    // give a quick check for a change near a corner.
+    let mut recent = [0; 2];
+    let mut hint = 0;
+    'frames: for (frame_index, frame) in rgba_stream.chunks_exact(frame_bytes).enumerate() {
+        let start = output.len();
+        let [older, last] = recent;
+        recent = [last, start];
+        for (back, range) in [(1, last..start), (2, older..last)] {
+            if frame_index < back {
+                break;
+            }
+            let at = (frame_index - back) * frame_bytes;
+            let prior = &rgba_stream[at..at + frame_bytes];
+            if frame[..4] == prior[..4]
+                && frame[frame_bytes - 4..] == prior[frame_bytes - 4..]
+                && same_local_image(frame, prior, &mut hint)
+            {
+                output.extend_from_within(range);
+                // The control extension starts with four fixed bytes.
+                // Replace only the delay of the copied frame.
+                output[start + 4..start + 6]
+                    .copy_from_slice(&delays.get(frame_index).to_le_bytes());
+                continue 'frames;
+            }
+        }
+        let (palette, indexed, transparent_index) = if quantization == RgbaQuantization::Quality
+            && frame_pixels <= QUALITY_LOW_RES_PIXEL_LIMIT
+        {
+            // The sample selects a scan. The exact scan checks every row
+            // before it reuses the indices from the previous row.
+            let first_pixels_match = frame_pixels >= 256 && frame[..4] == frame[4..8];
+            let result = if first_pixels_match
+                && quality_low_res_hints(frame, alpha_threshold).prefers_run_coalescing
+            {
+                index_rgba_frames_quality_exact::<true>(frame, alpha_threshold, usize::from(width))
+            } else if frame_pixels > 256
+                && quality_low_res_exact_is_impossible(
+                    &frame[..frame.len().min(512 * 4)],
+                    alpha_threshold,
+                )
+            {
+                // The first 512 pixels already need too many colors. If they
+                // fit, the exact scan still checks the rest of the frame.
+                QualityIndexResult::Quantized(index_rgba_frames_quality_low_res_quantized(
+                    frame,
+                    alpha_threshold,
+                    take_quality_palette(256),
+                ))
+            } else {
+                index_rgba_frames_quality_exact::<false>(frame, alpha_threshold, 0)
+            };
+            match result {
+                QualityIndexResult::Exact(image) => image,
+                QualityIndexResult::Quantized(plan) => plan.into_indexed(frame, alpha_threshold),
+            }
+        } else {
+            index_rgba_frames_with_quantization(frame, &[], alpha_threshold, quantization)?
+        };
         let color_count = checked_palette_color_count(palette.len())?;
         write_local_palette_frame_header(
             &mut output,
@@ -917,6 +976,30 @@ pub(crate) fn encode_rgba_local_palette_gif_inner(
     }
     output.push(0x3b);
     Ok(output)
+}
+
+#[inline(always)]
+fn same_local_image(frame: &[u8], prior: &[u8], hint: &mut usize) -> bool {
+    // Test the last changed block first. This rejects small moving
+    // details without scanning the whole canvas. Check every block
+    // before copying a previous image.
+    const BLOCK: usize = 512;
+    let mut offset = *hint;
+    loop {
+        let pixels = (frame.len() - offset).min(BLOCK) / 4;
+        if !rgba_ranges_equal(frame[offset..].as_ptr(), prior[offset..].as_ptr(), pixels) {
+            *hint = offset;
+            return false;
+        }
+        offset += BLOCK;
+        if offset >= frame.len() {
+            offset = 0;
+        }
+        if offset == *hint {
+            break;
+        }
+    }
+    true
 }
 
 pub(crate) fn write_local_palette_frame_header(

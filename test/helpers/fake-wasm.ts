@@ -69,7 +69,9 @@ export function createFakeWasmCoreModule(
 		encode_rgba_gif_advanced_from_input: emptyBytes,
 		encode_rgba_gif_advanced_scratch_from_input: zero,
 		encode_rgba_quality_gif_scratch_from_input: zero,
-		encode_rgba_quality_gif_constant_delay_scratch_from_input: zero,
+		// The public encoder reads the output length during preparation.
+		// A zero length signals a failure.
+		encode_rgba_quality_gif_constant_delay_scratch_from_input: () => 1,
 		encode_rgba_quality_low_res_constant_delay_scratch_from_input: zero,
 		gif_output_scratch_ptr: zero,
 		...overrides,

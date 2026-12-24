@@ -272,6 +272,18 @@ const twiceAsFast = compiled.withDelays(5).toUint8Array();
 const backwards = compiled.reverseFrames(); // Needs independent, full-canvas frames.
 ```
 
+When you use `GifWriter.addFrameDelta`, pass the complete indexed canvas.
+The writer finds the pixels that changed.
+
+For automatic disposal, omit `disposal` on each transparent frame. The
+writer clears the visible area after each frame. If you set `disposal`
+to `2`, the writer must also clear pixels that earlier frames left on
+the canvas. This can require a larger rectangle and increase the file size.
+
+For a loop with a transparent first frame, keep the complete output buffer
+until `end()` returns. If later frames leave pixels on the canvas, `end()`
+can increase the first clear area and move later frames in the buffer.
+
 Use `independentFrames: true` in either entry point to prepare frames for
 reordering. This also works with zero delay. In the full package, the default
 quality encoder supports `delta: true` in both compression modes. Do not combine

@@ -507,7 +507,7 @@ pub(crate) fn quality_histogram_index_bits_const<const BITS: usize>(
         | usize::from(blue >> (8 - BITS))
 }
 
-pub(crate) fn quality_colors_from_histogram_u32<const SAFE_SUMS: bool>(
+pub(crate) fn quality_colors_from_histogram_u32(
     histogram: &mut [RgbHistogramBin32],
 ) -> Vec<QuantizedColor> {
     let mut colors = take_quality_colors();
@@ -519,26 +519,7 @@ pub(crate) fn quality_colors_from_histogram_u32<const SAFE_SUMS: bool>(
         if bin.count == 0 {
             continue;
         }
-        let reciprocal = if SAFE_SUMS {
-            (1u64 << 32) / u64::from(bin.count)
-        } else {
-            0
-        };
-        let red = if SAFE_SUMS {
-            rounded_histogram_average_u32_reciprocal(bin.red, bin.count, reciprocal)
-        } else {
-            rounded_histogram_average_u32(bin.red, bin.count)
-        };
-        let green = if SAFE_SUMS {
-            rounded_histogram_average_u32_reciprocal(bin.green, bin.count, reciprocal)
-        } else {
-            rounded_histogram_average_u32(bin.green, bin.count)
-        };
-        let blue = if SAFE_SUMS {
-            rounded_histogram_average_u32_reciprocal(bin.blue, bin.count, reciprocal)
-        } else {
-            rounded_histogram_average_u32(bin.blue, bin.count)
-        };
+        let [red, green, blue] = histogram_rgb(bin);
         colors.push(QuantizedColor {
             count: QuantizedColorCount::from(bin.count),
             histogram_index: histogram_index as u16,
@@ -555,24 +536,10 @@ pub(crate) fn quality_colors_from_histogram_u32<const SAFE_SUMS: bool>(
 }
 
 #[inline(always)]
-pub(crate) fn rounded_histogram_average_u32_reciprocal(
-    sum: u32,
-    count: u32,
-    reciprocal: u64,
-) -> u8 {
-    let divisor = u64::from(count);
-    let numerator = u64::from(sum + count / 2);
-    let estimate = (numerator * reciprocal) >> 32;
-    (estimate + u64::from(numerator - estimate * divisor >= divisor)) as u8
-}
-
-#[inline(always)]
-pub(crate) fn rounded_histogram_average_u32(sum: u32, count: u32) -> u8 {
-    let half = count / 2;
-    match sum.checked_add(half) {
-        Some(adjusted) => (adjusted / count) as u8,
-        None => ((u64::from(sum) + u64::from(half)) / u64::from(count)) as u8,
-    }
+pub(crate) fn histogram_rgb(bin: RgbHistogramBin32) -> [u8; 3] {
+    let channels = [bin.red, bin.green, bin.blue];
+    let count = u64::from(bin.count);
+    channels.map(|sum| ((u64::from(sum) + count / 2) / count) as u8)
 }
 
 #[inline(always)]

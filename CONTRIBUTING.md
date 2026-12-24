@@ -4,8 +4,10 @@ Bug reports and focused pull requests are welcome.
 
 ## Setup
 
-wtfgif requires Node 20.16 or newer and the stable Rust toolchain. Install
-`wasm-pack`, then install dependencies:
+Use Node.js 22.3 or later for the full benchmarks. The FFmpeg benchmark
+requires Node.js 22. The library also supports Node.js 20.16 and later
+versions of Node.js 20. Install stable Rust and `wasm-pack` before you
+install the dependencies.
 
 ```bash
 cargo install wasm-pack --locked

@@ -86,6 +86,27 @@ async function validateSharp(bytes, value, expectedPixels) {
 	);
 }
 
+async function checkBrightImage(variant) {
+	// The white channel sum fits in 32 bits. Adding half the pixel count
+	// to round the average would overflow a 32-bit integer.
+	const width = 4096;
+	const height = 4111;
+	const frames = new Uint8Array(width * height * 4).fill(255);
+	// These 512 colors force quantization. They share a cell with mean 4.
+	for (let i = 0; i < 512; i++) {
+		frames.set([i & 7, (i >> 3) & 7, i >> 6, 255], i * 4);
+	}
+	const bytes = wtfgif.encodeRgbaGifFrames({
+		width,
+		height,
+		frames,
+		mode: "fastest",
+	});
+	const pixels = await sharp(bytes).ensureAlpha().raw().toBuffer();
+	for (let i = 0; i < 512; i++) frames.fill(4, i * 4, i * 4 + 3);
+	assertBytesEqual(pixels, frames, `${variant} bright image`);
+}
+
 for (const module of [scalarWasm, simdWasm]) {
 	for (const name of forbiddenExports) {
 		if (name in module)
@@ -135,6 +156,7 @@ for (const [variant, module] of [
 			}
 		}
 	}
+	await checkBrightImage(variant);
 }
 
 console.log(

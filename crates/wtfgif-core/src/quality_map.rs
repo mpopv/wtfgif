@@ -45,20 +45,18 @@ pub(crate) unsafe fn mapped_quality_four_pixels_simd<
     histogram_to_palette_pointer: *const u8,
 ) -> u32 {
     use core::arch::wasm32::{
-        i32x4_bitmask, i32x4_extract_lane, u32x4_lt, u32x4_mul, u32x4_shl, u32x4_shr, u32x4_splat,
+        i32x4_all_true, i32x4_extract_lane, u32x4_lt, u32x4_mul, u32x4_shl, u32x4_shr, u32x4_splat,
         v128_and, v128_bitselect, v128_load, v128_or,
     };
 
     let pixels = v128_load(rgba_pointer.cast());
     let transparent = if HAS_TRANSPARENT {
-        u32x4_lt(
-            u32x4_shr(pixels, 24),
-            u32x4_splat(u32::from(alpha_threshold)),
-        )
+        // Shift the threshold once. Alpha is the high byte of each pixel.
+        u32x4_lt(pixels, u32x4_splat(u32::from(alpha_threshold) << 24))
     } else {
         u32x4_splat(0)
     };
-    if HAS_TRANSPARENT && i32x4_bitmask(transparent) == 0b1111 {
+    if HAS_TRANSPARENT && i32x4_all_true(transparent) {
         return u32::from(transparent_index) * 0x0101_0101;
     }
     let indices = if BITS == 5 {

@@ -22,15 +22,20 @@ import type {
 	GifEncodeMode,
 	GifFrameDelay,
 	EncodeRgbaGifFramesOptions as QualityOptions,
-	RgbaGifFrame,
 	RgbaGifFrames,
 } from "./quality";
 import {
+	asUint8Array,
+	copyFrames,
+	getFrameCount as getRgbaFrameCount,
+	isFrame as isRgbaFrame,
 	prepareQualityEncoderRuntime,
 	QUALITY_INITIAL_INPUT_CAPACITY,
 } from "./quality";
 
-const WASM_LZW_MIN_INDEX_COUNT = 8192;
+// Below this size the call into Wasm can cost more than packing the indices.
+const WASM_LZW_MIN_INDEX_COUNT = 64;
+const WASM_LZW_LOAD_INDEX_COUNT = 8192;
 const TRANSPARENT_ALPHA_THRESHOLD = 128;
 let lzwScratchMemoryModule: WasmEncodeCoreModule | null = null;
 let lzwScratchMemory: WebAssembly.Memory | null = null;
@@ -61,16 +66,7 @@ function copyRgbaFramesToWasmScratch(
 		lzwInputScratchPointer,
 		inputLength,
 	);
-	if (isRgbaFrame(frames)) {
-		input.set(asUint8Array(frames));
-	} else {
-		for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
-			input.set(
-				asUint8Array(frames[frameIndex]!).subarray(0, frameByteSize),
-				frameIndex * frameByteSize,
-			);
-		}
-	}
+	copyFrames(input, frames, frameByteSize, frameCount);
 	return scratchMemory;
 }
 
@@ -99,21 +95,57 @@ export function prepareWasmEncoderModule(
 		lzwScratchMemory,
 		lzwInputScratchPointer,
 	);
+
+	// Prepare the full, cropped and transparent indexed paths at startup.
+	const width = 192;
+	const indices = new Uint8Array(width * 16);
+	const image = new Uint8Array(128 * 72);
+	const target = new Uint8Array(12 * 1024);
+	const palette = Array.from({ length: 256 }, (_, i) => i * 0x010101);
+	const smallPalette = [0, 1, 2, 3];
+	for (let pass = 0; pass < 4; pass++) {
+		const writer = new GifWriter(target, width, 16, { palette, loop: 0 });
+		indices.fill(0);
+		writer.addFrameDelta(indices, { delay: 1 });
+		indices[width + 1] = 1;
+		indices[9 * width + 10] = 2;
+		writer.addFrameDelta(indices, { delay: 1 });
+		for (let y = 0; y < 16; y++) indices[y * width + 1] = 2;
+		writer.addFrameDelta(indices, { delay: 1 });
+		writer.addFrameDelta(indices, { delay: 1, transparent: 0 });
+		writer.end();
+
+		// A large manual frame uses the byte-aligned literal writer.
+		const manual = new GifWriter(target, 128, 72, { palette: smallPalette });
+		manual.addFrame(0, 0, 128, 72, image);
+		manual.end();
+	}
+
+	// Prepare the local and global encoders for packed and separate frames.
 	const pixels = new Uint32Array(16 * 16 * 2);
 	for (let i = 0; i < pixels.length; i++) {
 		pixels[i] = 0xff000000 | (Math.imul(i, 16777619) & 0xffffff);
 	}
-	const frames = new Uint8Array(pixels.buffer);
+	const bytes = new Uint8Array(pixels.buffer);
+	const middle = bytes.length / 2;
+	const pair = [bytes.subarray(0, middle), bytes.subarray(middle)];
 	for (let pass = 0; pass < 16; pass++) {
-		encodeRgbaGifFrames({
+		// Use one solid frame to prepare the repeated-row scan.
+		if (pass === 15) pixels.fill(0xff000000, 0, 16 * 16);
+		const input = {
 			width: 16,
 			height: 16,
-			frames,
+			frames: pass < 4 ? bytes : pair,
 			delay: 0,
-			backend: "wasm",
+			loop: 0,
+			backend: "wasm" as const,
+		};
+		encodeRgbaGifFrames({
+			...input,
 			paletteMode: "local",
 			mode: pass === 0 ? "smallest" : "fastest",
 		});
+		if (pass === 0 || pass === 15) encodeRgbaGifFrames(input);
 	}
 }
 
@@ -156,6 +188,14 @@ export interface EncodeRgbaGifFramesOptions extends QualityOptions {
 	mode?: GifEncodeMode;
 }
 
+// The LZW writer inserts transparent runs between the original rows.
+type TransparentPadding = {
+	next: number; // Position of the next row in the expanded rectangle.
+	stride: number;
+	length: number;
+	color: number;
+};
+
 type IndexedSourceRect = {
 	data: IndexedGifFrame;
 	offset: number;
@@ -164,8 +204,6 @@ type IndexedSourceRect = {
 	stride: number;
 	length: number;
 };
-
-type LzwIndexStream = IndexedGifFrame | IndexedSourceRect;
 
 function resolveEncoderBackends(backend: EncodeIndexedGifFramesBackend) {
 	const nativeAddon =
@@ -606,13 +644,21 @@ export class GifWriter {
 	private p = 0;
 	private ended = false;
 
-	private loopCount: number | null;
 	private globalPalette: PaletteRGB | null;
 	private background = 0;
 	private globalColorCount = 0;
 	private globalColorTableSizeBits = 0;
 	private globalMinCodeSize = 0;
-	private previousIndexedFrame: Uint8Array | null = null;
+	private previousIndexedFrame: Uint8Array | Uint16Array | null = null;
+	private hasFrame = false;
+	private retainedBounds: PixelRect | null = null;
+	private firstClear: {
+		offset: number;
+		end: number;
+		area: PixelRect;
+		transparent: number;
+		indices: Uint8Array;
+	} | null = null;
 
 	constructor(
 		private buf: GifBinary,
@@ -621,7 +667,6 @@ export class GifWriter {
 		gopts?: GifOptions,
 	) {
 		const go = gopts ?? {};
-		this.loopCount = go.loop === undefined ? null : go.loop;
 		this.globalPalette = go.palette === undefined ? null : go.palette;
 
 		if (width <= 0 || height <= 0 || width > 65535 || height > 65535)
@@ -672,10 +717,12 @@ export class GifWriter {
 		}
 
 		// Netscape loop count
-		if (this.loopCount !== null) {
-			const lc = this.loopCount | 0;
+		if (go.loop != null) {
+			const lc = go.loop | 0;
 			if (lc < 0 || lc > 65535) throw new Error("Loop count invalid.");
 			this.p = writeNetscapeLoopCount(this.buf, this.p, lc);
+			// A partial first frame can leave pixels from the previous loop.
+			this.retainedBounds = { x: 0, y: 0, width, height };
 		}
 	}
 
@@ -696,15 +743,14 @@ export class GifWriter {
 			throw new Error("x/y invalid.");
 		if (w <= 0 || h <= 0 || w > 65535 || h > 65535)
 			throw new Error("Width/Height invalid.");
+		if (x + w > this.width || y + h > this.height)
+			throw new RangeError("The image must fit inside the canvas.");
 		if (indexedPixels.length < w * h)
 			throw new Error("Not enough pixels for the frame size.");
 
 		return this.writeFrame(
 			x,
 			y,
-			w,
-			h,
-			indexedPixels,
 			createIndexedSourceRect(indexedPixels, 0, w, h, w),
 			opts,
 		);
@@ -716,9 +762,17 @@ export class GifWriter {
 		}
 
 		const transparent = opts?.transparent;
+		let firstDescriptor = 0;
 		// A streaming caller cannot inspect the next frame. Clear the visible
 		// area after each transparent frame unless the caller specifies disposal.
 		if (transparent != null && opts?.disposal === undefined) {
+			// The last frame can keep pixels that the first clear must remove.
+			if (!this.hasFrame && this.retainedBounds) {
+				// The image follows an eight-byte control block. The writer
+				// replaces the trailer if the caller already called end().
+				firstDescriptor = this.p + 8 - Number(this.ended);
+				this.retainedBounds = null;
+			}
 			opts = { ...opts, disposal: 2 };
 		}
 		if (opts?.palette !== undefined && opts.palette !== null) {
@@ -727,64 +781,73 @@ export class GifWriter {
 
 		const previous = this.previousIndexedFrame;
 		let rect: PixelRect | null;
-		if (transparent != null && (!previous || opts?.disposal === 2)) {
-			// The disposal rectangle must include unchanged opaque pixels too.
-			rect = opaqueBounds(indexedPixels, this.width, this.height, transparent);
-		} else if (previous) {
+		let empty = false;
+		if (transparent != null) {
+			// Disposal 2 clears the entire image rectangle. Draw the pixels that
+			// remain visible, including those outside the changed area.
+			rect = opaqueBounds(
+				indexedPixels,
+				this.width,
+				this.height,
+				transparent,
+				opts?.disposal === 2 ? null : previous,
+			);
+			if (opts?.disposal === 2) {
+				empty = rect === null;
+				rect = unionBounds(rect, this.retainedBounds);
+			}
+		} else if (previous && opts?.disposal !== 2) {
 			rect = findChangedRect(previous, indexedPixels, this.width, this.height);
 		} else {
-			return this.addFrame(0, 0, this.width, this.height, indexedPixels, opts);
+			rect = { x: 0, y: 0, width: this.width, height: this.height };
 		}
-		if (!rect) {
-			const source = createIndexedSourceRect(
-				indexedPixels,
-				0,
-				1,
-				1,
-				this.width,
-			);
-			return this.writeFrame(0, 0, 1, 1, source, source, opts);
-		}
-
-		if (rect.width === this.width && rect.height === this.height) {
-			return this.addFrame(0, 0, this.width, this.height, indexedPixels, opts);
-		}
-
+		// An unchanged frame still needs a graphic to carry its delay.
+		const { x, y, width, height } = rect ?? { x: 0, y: 0, width: 1, height: 1 };
 		const source = createIndexedSourceRect(
 			indexedPixels,
-			rect.y * this.width + rect.x,
-			rect.width,
-			rect.height,
+			y * this.width + x,
+			width,
+			height,
 			this.width,
 		);
-		return this.writeFrame(
-			rect.x,
-			rect.y,
-			rect.width,
-			rect.height,
-			source,
+		const result = this.writeFrame(
+			x,
+			y,
 			source,
 			opts,
+			empty && source.length >= 16,
 		);
+		if (
+			firstDescriptor &&
+			transparent != null &&
+			(width < this.width || height < this.height)
+		) {
+			const indices = new Uint8Array(source.length);
+			copyIndexedRows(indexedPixels, source, indices, 0, width);
+			this.firstClear = {
+				offset: firstDescriptor,
+				end: result,
+				area: { x, y, width, height },
+				transparent,
+				indices,
+			};
+		}
+		return result;
 	}
 
 	private writeFrame(
 		x: number,
 		y: number,
-		w: number,
-		h: number,
-		lzwSource: LzwIndexStream,
-		previousSource: IndexedSourceRect,
+		source: IndexedSourceRect,
 		opts?: FrameOptions,
+		empty = false,
 	): number {
 		if (this.ended) {
 			this.p--;
 			this.ended = false;
 		} // un-end if user adds more frames
 
-		if (indexedSourceLength(lzwSource) < w * h) {
-			throw new Error("Not enough pixels for the frame size.");
-		}
+		const { width: w, height: h } = source;
 
 		const o = opts ?? {};
 		let usingLocal = true;
@@ -820,6 +883,20 @@ export class GifWriter {
 				throw new Error("Transparent color index out of range.");
 		}
 
+		// An opaque second image replaces every pixel before a later image
+		// can see the old canvas. Restoring it would undo the replacement.
+		if (
+			this.firstClear &&
+			this.p === this.firstClear.end &&
+			w === this.width &&
+			h === this.height &&
+			disposal !== 3 &&
+			(!useTrans ||
+				(source.data[source.offset + source.length - 1] !== transparentIndex &&
+					!source.data.includes(transparentIndex)))
+		) {
+			this.firstClear = null;
+		}
 		// Graphics Control Extension (only when needed)
 		if (disposal !== 0 || useTrans || delay !== 0) {
 			this.buf[this.p++] = GIF.EXT;
@@ -854,29 +931,166 @@ export class GifWriter {
 			}
 		}
 
-		this.p = writeLiteralLzwCodeStream(
+		// Use the palette width for short images. The byte-aligned writer
+		// is faster for large images with small palettes.
+		this.p = writeIndexedLzwCodeStream(
 			this.buf,
 			this.p,
-			minCodeSize,
-			lzwSource,
+			!empty && source.length < WASM_LZW_LOAD_INDEX_COUNT
+				? minCodeSize
+				: Math.max(7, minCodeSize),
+			source,
 			numColors,
+			empty ? transparentIndex : null,
 		);
 
-		this.updatePreviousIndexedFrame(
-			x,
-			y,
-			w,
-			h,
-			previousSource,
-			useTrans ? transparentIndex : null,
-			disposal,
-		);
+		// A later clear must also erase pixels left by earlier frames. A
+		// manual partial clear can leave pixels outside its rectangle.
+		const kept = this.retainedBounds;
+		if (disposal === 2) {
+			if (
+				kept &&
+				x <= kept.x &&
+				y <= kept.y &&
+				x + w >= kept.x + kept.width &&
+				y + h >= kept.y + kept.height
+			) {
+				this.retainedBounds = null;
+			}
+		} else if (
+			disposal !== 3 &&
+			(!kept || kept.width !== this.width || kept.height !== this.height)
+		) {
+			if (
+				!useTrans ||
+				w * h !== 1 ||
+				source.data[source.offset] !== transparentIndex
+			) {
+				this.retainedBounds = unionBounds(kept, { x, y, width: w, height: h });
+			}
+		}
 
+		this.hasFrame = true;
+		// A temporary overlay disappears before the next frame.
+		if (disposal === 3) return this.p;
+		if (disposal === 2 || usingLocal) {
+			if (
+				(disposal === 2 && this.retainedBounds === null) ||
+				(w === this.width && h === this.height)
+			) {
+				this.previousIndexedFrame = null;
+			} else if (this.previousIndexedFrame) {
+				// Unknown pixels never match an index from the global palette.
+				if (
+					this.globalColorCount === 256 &&
+					this.previousIndexedFrame instanceof Uint8Array
+				)
+					this.previousIndexedFrame = new Uint16Array(
+						this.previousIndexedFrame,
+					);
+				for (let j = 0; j < h; j++) {
+					const start = (y + j) * this.width + x;
+					this.previousIndexedFrame.fill(
+						this.globalColorCount,
+						start,
+						start + w,
+					);
+				}
+			}
+		} else
+			this.updatePreviousIndexedFrame(
+				x,
+				y,
+				source,
+				useTrans ? transparentIndex : null,
+			);
 		return this.p;
+	}
+
+	// In a loop, a manual frame can leave pixels outside the first
+	// automatic clear. Extend it only when those pixels survive to the end.
+	private finishLoop(kept: PixelRect): void {
+		const first = this.firstClear!;
+		const { x, y, width, height } = unionBounds(first.area, kept)!;
+		if (width === first.area.width && height === first.area.height) return;
+		// Keep the first rectangle intact. The extra pixels are transparent.
+		const size = width * height;
+		const initial = createIndexedSourceRect(
+			first.indices,
+			0,
+			first.area.width,
+			first.area.height,
+			first.area.width,
+		);
+		// A wider code lets one dictionary describe a long transparent run.
+		const bits =
+			size >= 32 && initial.length * 3 < size
+				? Math.max(7, this.globalMinCodeSize)
+				: this.globalMinCodeSize;
+		const clear = 1 << bits;
+		// A full group has (clear - 2) data codes and one clear code.
+		// A padding group covers 1 + 2 + ... + (clear - 2) pixels.
+		// Allow one partial group for each row and each gap. In the
+		// worst case each pixel needs a data code and a clear code.
+		const codes = Math.min(
+			2 * size + 1,
+			initial.length +
+				Math.ceil((2 * size) / (clear - 2)) +
+				(initial.height + 1) * clear +
+				1,
+		);
+		const bytes = Math.ceil((codes * (bits + 1)) / 8);
+		const image = new Uint8Array(2 + bytes + Math.ceil(bytes / 255));
+		const length = writeIndexedLzwCodeStream(
+			image,
+			0,
+			bits,
+			initial,
+			this.globalColorCount,
+			{
+				next: (first.area.y - y) * width + first.area.x - x,
+				stride: width,
+				length: size,
+				color: first.transparent,
+			},
+		);
+		// The control block and the global palette stay in place.
+		let p = first.offset + 1;
+		// Each coordinate occupies two bytes. The packed flags use one.
+		const end = p + 9 + length;
+		const shift = end - first.end;
+		if (this.buf instanceof Uint8Array && this.p + shift >= this.buf.length) {
+			throw new RangeError("The output buffer is too small for the loop.");
+		}
+		for (const v of [x, y, width, height]) {
+			this.buf[p++] = v & 255;
+			this.buf[p++] = v >> 8;
+		}
+		p++; // Skip the packed image flags.
+		// A shorter stream can move the following images to the left.
+		if (this.buf instanceof Uint8Array) {
+			this.buf.copyWithin(end, first.end, this.p);
+			this.buf.set(image.subarray(0, length), p);
+		} else {
+			if (shift > 0) {
+				for (let i = this.p - 1; i >= first.end; --i)
+					this.buf[i + shift] = this.buf[i]!;
+			}
+			if (shift < 0) {
+				for (let i = first.end; i < this.p; ++i)
+					this.buf[i + shift] = this.buf[i]!;
+			}
+			for (let i = 0; i < length; i++) this.buf[p++] = image[i]!;
+		}
+		this.p += shift;
+
+		first.end = end;
 	}
 
 	end(): number {
 		if (!this.ended) {
+			if (this.retainedBounds && this.firstClear)
+				this.finishLoop(this.retainedBounds);
 			this.buf[this.p++] = GIF.TRAILER;
 			this.ended = true;
 		}
@@ -898,41 +1112,33 @@ export class GifWriter {
 	private updatePreviousIndexedFrame(
 		x: number,
 		y: number,
-		w: number,
-		h: number,
 		source: IndexedSourceRect,
 		transparentIndex: number | null,
-		disposal: number,
 	): void {
-		if (disposal === 2 || disposal === 3) {
-			this.previousIndexedFrame = null;
-			return;
-		}
-
+		const { width: w, height: h } = source;
 		if (!this.previousIndexedFrame) {
-			this.previousIndexedFrame = new Uint8Array(this.width * this.height);
-			if (transparentIndex !== null)
-				this.previousIndexedFrame.fill(transparentIndex);
+			const partial =
+				transparentIndex !== null ||
+				x !== 0 ||
+				y !== 0 ||
+				w !== this.width ||
+				h !== this.height;
+			const n = this.width * this.height;
+			this.previousIndexedFrame =
+				partial && this.globalColorCount === 256
+					? new Uint16Array(n)
+					: new Uint8Array(n);
+			if (partial) this.previousIndexedFrame.fill(this.globalColorCount);
 		}
-
 		const previous = this.previousIndexedFrame;
 		if (transparentIndex === null && source.data instanceof Uint8Array) {
-			if (
-				x === 0 &&
-				y === 0 &&
-				w === this.width &&
-				h === this.height &&
-				source.offset === 0 &&
-				source.stride === this.width
-			) {
-				previous.set(source.data.subarray(0, this.width * this.height));
-			} else {
-				for (let row = 0; row < h; row++) {
-					const src = source.offset + row * source.stride;
-					const dst = (y + row) * this.width + x;
-					previous.set(source.data.subarray(src, src + w), dst);
-				}
-			}
+			copyIndexedRows(
+				source.data,
+				source,
+				previous,
+				y * this.width + x,
+				this.width,
+			);
 			return;
 		}
 
@@ -950,12 +1156,66 @@ export class GifWriter {
 	}
 }
 
+function copyIndexedRows(
+	data: IndexedGifFrame,
+	rect: IndexedSourceRect,
+	out: Uint8Array | Uint16Array,
+	dst: number,
+	stride: number,
+) {
+	const { width, height } = rect;
+	let src = rect.offset;
+	if (width === rect.stride && width === stride && data instanceof Uint8Array) {
+		out.set(
+			rect.length === data.length
+				? data
+				: data.subarray(src, src + rect.length),
+			dst,
+		);
+		return;
+	}
+	for (let j = 0; j < height; j++, src += rect.stride, dst += stride) {
+		if (width < 32 || !(data instanceof Uint8Array)) {
+			for (let i = 0; i < width; i++) out[dst + i] = data[src + i]!;
+		} else out.set(data.subarray(src, src + width), dst);
+	}
+}
+
+function unionBounds(
+	a: PixelRect | null,
+	b: PixelRect | null,
+): PixelRect | null {
+	if (!a) return b;
+	if (!b) return a;
+	const x = Math.min(a.x, b.x);
+	const y = Math.min(a.y, b.y);
+	return {
+		x,
+		y,
+		width: Math.max(a.x + a.width, b.x + b.width) - x,
+		height: Math.max(a.y + a.height, b.y + b.height) - y,
+	};
+}
+
 function opaqueBounds(
 	frame: IndexedGifFrame,
 	width: number,
 	height: number,
 	transparent: number,
+	previous: Uint8Array | Uint16Array | null,
 ) {
+	if (
+		!previous &&
+		frame[0] !== transparent &&
+		frame[width * height - 1] !== transparent
+	) {
+		return { x: 0, y: 0, width, height };
+	}
+	const packed =
+		frame instanceof Uint8Array && width >= 32
+			? new DataView(frame.buffer, frame.byteOffset, frame.byteLength)
+			: null;
+	const repeated = (transparent * 0x01010101) >>> 0;
 	let top = height;
 	let bottom = 0;
 	let left = width;
@@ -963,10 +1223,25 @@ function opaqueBounds(
 	for (let y = 0; y < height; y++) {
 		const row = y * width;
 		let first = 0;
-		while (first < width && frame[row + first] === transparent) first++;
+		if (packed)
+			while (first + 4 <= width && packed.getUint32(row + first) === repeated)
+				first += 4;
+		while (
+			first < width &&
+			(frame[row + first] === transparent ||
+				(previous && frame[row + first] === previous[row + first]))
+		)
+			first++;
 		if (first === width) continue;
 		let last = width - 1;
-		while (frame[row + last] === transparent) last--;
+		if (packed)
+			while (last - 3 > first && packed.getUint32(row + last - 3) === repeated)
+				last -= 4;
+		while (
+			frame[row + last] === transparent ||
+			(previous && frame[row + last] === previous[row + last])
+		)
+			last--;
 		if (y < top) top = y;
 		bottom = y;
 		if (first < left) left = first;
@@ -1005,10 +1280,15 @@ function encodeIndexedGifFramesJavascript(
 	const estimatedSize =
 		13 + colorCount * 3 + 20 + frameCount * (frameSize * 2 + 32) + 1;
 	const output = new Uint8Array(estimatedSize);
-	const writer = new GifWriter(output, width, height, {
-		palette,
-		loop,
-	});
+	// This path checks the transition from the last frame to the first one.
+	// Write the loop extension here. The writer can then process one pass
+	// without assuming that the previous loop left the entire canvas visible.
+	const writer = new GifWriter(output, width, height, { palette });
+	if (loop !== null) {
+		writer.setOutputBufferPosition(
+			writeNetscapeLoopCount(output, writer.getOutputBufferPosition(), loop),
+		);
+	}
 	for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
 		const frame = getIndexedFrame(frames, frameSize, frameIndex);
 		let disposal = transparentIndex === null ? 0 : 2;
@@ -1069,39 +1349,6 @@ function getIndexedFrameCount(
 	return frames.length;
 }
 
-function getRgbaFrameCount(
-	frames: RgbaGifFrames,
-	frameByteSize: number,
-	frameCount: number | undefined,
-): number {
-	if (isRgbaFrame(frames)) {
-		if (frameCount !== undefined) {
-			const count = checkedFrameCount(frameCount);
-			if (frames.length !== frameByteSize * count) {
-				throw new Error("RGBA frame stream length does not match dimensions.");
-			}
-			return count;
-		}
-		if (frames.length === 0 || frames.length % frameByteSize !== 0) {
-			throw new Error("RGBA frame stream length does not match dimensions.");
-		}
-		return frames.length / frameByteSize;
-	}
-
-	if (frameCount !== undefined && frameCount !== frames.length) {
-		throw new Error("Frame count does not match frames length.");
-	}
-	if (frames.length === 0) {
-		throw new Error("Frame count must be greater than zero.");
-	}
-	for (const frame of frames) {
-		if (frame.length < frameByteSize) {
-			throw new Error("Not enough pixels for the frame size.");
-		}
-	}
-	return frames.length;
-}
-
 function flattenIndexedFrames(
 	frames: IndexedGifFrames,
 	frameSize: number,
@@ -1148,24 +1395,8 @@ function flattenRgbaFrames(
 	}
 
 	const flatFrames = new Uint8Array(frameByteSize * frameCount);
-	for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
-		const frame = asUint8Array(frames[frameIndex]!);
-		flatFrames.set(
-			frame.subarray(0, frameByteSize),
-			frameIndex * frameByteSize,
-		);
-	}
+	copyFrames(flatFrames, frames, frameByteSize, frameCount);
 	return flatFrames;
-}
-
-function isRgbaFrame(value: RgbaGifFrames): value is RgbaGifFrame {
-	return value instanceof Uint8Array || value instanceof Uint8ClampedArray;
-}
-
-function asUint8Array(frame: RgbaGifFrame): Uint8Array {
-	return frame instanceof Uint8Array
-		? frame
-		: new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength);
 }
 
 function validateIndexedFramePixels(
@@ -1407,72 +1638,49 @@ function indexRgbaFramesToPaletteJavascript(
 		return { indexed, palette, transparentIndex: null };
 	}
 
-	const usedIndexes = new Set<number>();
-	for (let offset = 0; offset < rgba.length; offset += 4) {
-		if (exactOnly && rgba[offset + 3] !== 0 && rgba[offset + 3] !== 255) {
+	// A short palette has a free slot. With a full palette, remember
+	// the occupied indices while mapping each visible pixel once.
+	const occupied = palette.length === 256 ? new Uint8Array(256) : null;
+	const pending = occupied ? 0 : palette.length;
+	const indexed = new Uint8Array(rgba.length >> 2);
+	for (let pixel = 0; pixel < indexed.length; pixel++) {
+		const offset = pixel * 4;
+		const alpha = rgba[offset + 3]!;
+		if (exactOnly && alpha !== 0 && alpha !== 255)
 			throw new Error(
 				"Exact GIF quantization requires alpha values of exactly 0 or 255.",
 			);
-		}
-		if (rgba[offset + 3]! < alphaThreshold) {
+		if (alpha < alphaThreshold) {
+			indexed[pixel] = pending;
 			continue;
 		}
-		const r = rgba[offset]!;
-		const g = rgba[offset + 1]!;
-		const b = rgba[offset + 2]!;
-		const color = rgbKey(r, g, b);
-		const exactIndex = exact.get(color);
-		if (exactOnly && exactIndex === undefined) {
+		const r = rgba[offset]!,
+			g = rgba[offset + 1]!,
+			b = rgba[offset + 2]!;
+		const exactIndex = exact.get(rgbKey(r, g, b));
+		if (exactOnly && exactIndex === undefined)
 			throw new Error(
 				"Exact GIF quantization found an RGBA color outside the supplied palette.",
 			);
-		}
-		usedIndexes.add(exactIndex ?? nearestPaletteIndex(r, g, b, palette));
+		const index = exactIndex ?? nearestPaletteIndex(r, g, b, palette);
+		indexed[pixel] = index;
+		if (occupied) occupied[index] = 1;
 	}
-
-	let outputPalette = palette;
-	let transparentIndex: number | null = null;
-	if (hasTransparentPixels) {
-		if (palette.length < 256) {
-			outputPalette = palette.slice();
-			transparentIndex = outputPalette.length;
-			outputPalette.push(0);
-		} else {
-			for (let index = 0; index < palette.length; index++) {
-				if (!usedIndexes.has(index)) {
-					transparentIndex = index;
-					break;
-				}
-			}
-			if (transparentIndex === null) {
-				throw new Error(
-					"RGBA frames contain transparent pixels, but the palette has no unused transparent slot.",
-				);
-			}
+	if (!occupied)
+		return { indexed, palette: palette.concat(0), transparentIndex: pending };
+	const transparentIndex = occupied.indexOf(0);
+	if (transparentIndex < 0)
+		throw new Error(
+			"RGBA frames contain transparent pixels, but the palette has no unused transparent slot.",
+		);
+	if (transparentIndex !== pending) {
+		// Only the alpha channel is needed to replace the temporary index.
+		for (let pixel = 0; pixel < indexed.length; pixel++) {
+			if (rgba[pixel * 4 + 3]! < alphaThreshold)
+				indexed[pixel] = transparentIndex;
 		}
 	}
-
-	const indexed = new Uint8Array(rgba.length >> 2);
-	let output = 0;
-	for (let offset = 0; offset < rgba.length; offset += 4) {
-		if (rgba[offset + 3]! < alphaThreshold) {
-			indexed[output++] = transparentIndex!;
-			continue;
-		}
-		const r = rgba[offset]!;
-		const g = rgba[offset + 1]!;
-		const b = rgba[offset + 2]!;
-		const color = rgbKey(r, g, b);
-		const exactIndex = exact.get(color);
-		if (exactOnly && exactIndex === undefined) {
-			throw new Error(
-				"Exact GIF quantization found an RGBA color outside the supplied palette.",
-			);
-		}
-		indexed[output++] = exactIndex ?? nearestPaletteIndex(r, g, b, palette);
-	}
-
-	return { indexed, palette: outputPalette, transparentIndex };
+	return { indexed, palette, transparentIndex };
 }
 
 interface JavascriptQuantizedColor {
@@ -1888,31 +2096,40 @@ function createIndexedSourceRect(
 	};
 }
 
-function isIndexedSourceRect(
-	indexStream: LzwIndexStream,
-): indexStream is IndexedSourceRect {
-	return !(indexStream instanceof Uint8Array) && !Array.isArray(indexStream);
-}
-
-function indexedSourceLength(indexStream: LzwIndexStream): number {
-	return indexStream.length | 0;
-}
-
 /* ===== Encoder internals: literal LZW bit packer ===== */
 
-/** Emit a valid GIF LZW stream without building a compression dictionary. */
-function writeLiteralLzwCodeStream(
+/** Emit a fixed-width GIF LZW stream without a dictionary lookup. */
+function writeIndexedLzwCodeStream(
 	buf: GifBinary,
 	p0: number,
 	minCodeSize: number,
-	indexStream: LzwIndexStream,
+	indexStream: IndexedSourceRect,
 	colorCount: number,
+	fill: number | TransparentPadding | null,
 ): number {
-	const wasmEncoded = tryEncodeLiteralLzwWithWasm(
-		minCodeSize,
-		indexStream,
-		colorCount,
-	);
+	// A single color index needs one clear, one literal and one end code.
+	if (indexStream.length === 1 && fill === null) {
+		const pixel = indexStream.data[indexStream.offset] ?? -1;
+		if (pixel >>> 0 !== pixel || pixel >= colorCount)
+			throw new Error("Pixel index out of range.");
+		const bits = Math.max(2, 32 - Math.clz32(pixel));
+		const codeSize = bits + 1;
+		const clear = 1 << bits;
+		const codes = clear | (pixel << codeSize) | ((clear + 1) << (codeSize * 2));
+		const len = (3 * codeSize + 7) >>> 3;
+		buf[p0] = bits;
+		buf[p0 + 1] = len;
+		buf[p0 + 2] = codes & 255;
+		buf[p0 + 3] = (codes >>> 8) & 255;
+		if (len >= 3) buf[p0 + 4] = (codes >>> 16) & 255;
+		if (len === 4) buf[p0 + 5] = (codes >>> 24) & 255;
+		buf[p0 + 2 + len] = 0;
+		return p0 + 3 + len;
+	}
+	const wasmEncoded =
+		fill !== null
+			? null
+			: tryEncodeIndexedLzwWithWasm(minCodeSize, indexStream, colorCount);
 	if (wasmEncoded) {
 		if (buf instanceof Uint8Array) {
 			buf.set(wasmEncoded, p0);
@@ -1927,92 +2144,117 @@ function writeLiteralLzwCodeStream(
 		return p0 + wasmEncoded.length;
 	}
 
-	const n = indexedSourceLength(indexStream);
-	if (n <= 0) throw new Error("Not enough pixels for the frame size.");
-
-	// A wider fixed code is faster for small palettes because it lets the
-	// literal stream stay byte-aligned. GIF allows the code size to exceed the
-	// minimum implied by the color table.
-	const literalMinCodeSize = minCodeSize <= 6 ? 7 : minCodeSize;
-	const codeSize = literalMinCodeSize + 1;
-	const clear = 1 << literalMinCodeSize;
+	const n =
+		fill !== null && typeof fill !== "number"
+			? fill.length
+			: indexStream.length;
+	const codeSize = minCodeSize + 1;
+	const clear = 1 << minCodeSize;
 	const eoi = clear + 1;
 	const literalsPerClear = clear - 2;
 	let p = p0;
-	buf[p++] = literalMinCodeSize & 0xff;
+	buf[p++] = minCodeSize & 0xff;
 	let subLenPos = p++; // reserve length
-	let subLen = 0;
+
 	let bits = 0 >>> 0;
 	let bitCount = 0;
 
-	function emit(code: number) {
-		bits |= (code & 0xffff) << bitCount;
-		bitCount += codeSize;
-		while (bitCount >= 8) {
-			buf[p++] = bits & 0xff;
-			bits >>>= 8;
-			bitCount -= 8;
-			// sub-block manage
-			if (++subLen === 255) {
-				buf[subLenPos] = 255;
-				subLenPos = p++;
-				subLen = 0;
-			}
+	// Verify the entire run before replacing a solid image with one color.
+	if (
+		fill === null &&
+		minCodeSize >= 7 &&
+		n >= 16 &&
+		indexStream.width === indexStream.stride
+	) {
+		const { data, offset } = indexStream;
+		const c = data[offset]!;
+		const stop = offset + n;
+		if (
+			c === data[stop - 1] &&
+			c === data[offset + (n >>> 1)] &&
+			c >>> 0 < colorCount
+		) {
+			let at = offset + 1;
+			while (at < stop && data[at] === c) at++;
+			if (at === stop) fill = c;
 		}
 	}
-
-	let sourceData: IndexedGifFrame;
-	let sourceIndex = 0;
-	let rowRemaining = 0;
-	let rowWidth = 0;
-	let rowSkip = 0;
-	if (isIndexedSourceRect(indexStream)) {
-		sourceData = indexStream.data;
-		sourceIndex = indexStream.offset;
-		rowWidth = indexStream.width;
-		rowRemaining = rowWidth;
-		rowSkip = indexStream.stride - rowWidth;
-	} else {
-		sourceData = indexStream;
-	}
-	for (let written = 0; written < n; ) {
-		emit(clear);
-		const end = Math.min(n, written + literalsPerClear);
-		for (; written < end; written++) {
-			const index = (sourceData[sourceIndex++] as number) | 0;
-			if (index >>> 0 >= colorCount) {
-				throw new Error("Pixel index out of range.");
+	const { data, offset, width, stride } = indexStream;
+	let index = offset;
+	const skip = stride - width;
+	let rowLeft = skip ? width : n;
+	let left = n;
+	let code: number;
+	// Each group starts with a clear code. End the group before the decoder
+	// needs a wider code. The last group contains only the end code.
+	do {
+		let count = literalsPerClear;
+		code = left ? clear : eoi;
+		for (;;) {
+			bits |= code << bitCount;
+			bitCount += codeSize;
+			// A code adds at most nine bits. Either byte can end a sub-block.
+			if (bitCount >= 8) {
+				buf[p++] = bits & 0xff;
+				bits >>>= 8;
+				bitCount -= 8;
+				if (p - subLenPos === 256) {
+					buf[subLenPos] = 255;
+					subLenPos = p++;
+				}
+				if (bitCount >= 8) {
+					buf[p++] = bits & 0xff;
+					bits >>>= 8;
+					bitCount -= 8;
+					if (p - subLenPos === 256) {
+						buf[subLenPos] = 255;
+						subLenPos = p++;
+					}
+				}
 			}
-			emit(index);
-			if (rowWidth !== 0 && --rowRemaining === 0) {
-				sourceIndex += rowSkip;
-				rowRemaining = rowWidth;
+			if (!left || count === 0) break;
+			if (fill === null) {
+				code = data[index++]! | 0;
+				if (code >>> 0 >= colorCount) {
+					throw new Error("Pixel index out of range.");
+				}
+				if (--rowLeft === 0) {
+					rowLeft = width;
+					index += skip;
+				}
+				left--;
+			} else if (typeof fill !== "number") {
+				// Start a new dictionary at each transition from padding to
+				// image data. Literal codes in the image keep their original order.
+				const at = n - left;
+				if (at < fill.next) {
+					const size = Math.min(literalsPerClear - count + 1, fill.next - at);
+					code = size === 1 ? fill.color : clear + size;
+					left -= size;
+					if (at + size === fill.next) count = 1; // Clear before the first literal.
+				} else {
+					code = data[index++]!;
+					left--;
+					if (at + 1 === fill.next + width) {
+						fill.next =
+							index === indexStream.length ? n : fill.next + fill.stride;
+						count = 1;
+					}
+				}
+			} else {
+				// Each new phrase repeats one more pixel of the same color.
+				const size = Math.min(literalsPerClear - count + 1, left);
+				code = size === 1 ? fill : clear + size;
+				left -= size;
 			}
+			count--;
 		}
-	}
-	emit(eoi);
-
-	// flush remaining bits
-	if (bitCount > 0) {
-		buf[p++] = bits & 0xff;
-		if (++subLen === 255) {
-			buf[subLenPos] = 255;
-			subLenPos = p++;
-			subLen = 0;
-		}
-		bits = 0;
-		bitCount = 0;
-	}
-
-	// finalize sub-blocks
-	buf[subLenPos] = subLen & 0xff;
-	// Only write a terminating zero-length block if the last sub-block
-	// actually contained data. Otherwise the zero-length at subLenPos is
-	// itself the terminator (avoids emitting an extra empty block).
-	if (subLen > 0) {
-		buf[p++] = 0; // terminator
-	}
-
+	} while (code !== eoi);
+	// An empty sub-block is already the terminator.
+	if (bitCount > 0) buf[p++] = bits & 0xff;
+	const length = p - subLenPos - 1;
+	buf[subLenPos] = length;
+	if (length) buf[p++] = 0;
 	return p;
 }
 
@@ -2062,50 +2304,41 @@ function encodeRgbaAdvancedWithWasmScratch(
 	).slice();
 }
 
-function tryEncodeLiteralLzwWithWasm(
+function tryEncodeIndexedLzwWithWasm(
 	minCodeSize: number,
-	indexStream: LzwIndexStream,
+	indexStream: IndexedSourceRect,
 	colorCount: number,
 ): Uint8Array | null {
-	if (!(indexStream instanceof Uint8Array)) {
-		return null;
-	}
-	if (indexStream.length < WASM_LZW_MIN_INDEX_COUNT) {
-		return null;
-	}
-
+	// Use Wasm for small images only when its memory is ready.
+	const minimum = lzwScratchMemoryModule
+		? WASM_LZW_MIN_INDEX_COUNT
+		: WASM_LZW_LOAD_INDEX_COUNT;
+	if (indexStream.length < minimum) return null;
+	const { data } = indexStream;
+	if (!(data instanceof Uint8Array)) return null;
 	const wasmCore = getWasmEncodeCoreModule();
 	if (!wasmCore) return null;
-	// Fixed-width 8-bit literals beat tiny bit-packed streams in the fast
-	// Wasm path through 64 colors. GIF permits a larger minimum code size than
-	// the palette needs, and the wider direct writer is substantially cheaper.
-	const wasmMinCodeSize = minCodeSize <= 6 ? 7 : minCodeSize;
-	const encodeIntoScratch = wasmCore.encode_indexed_literal_lzw_scratch;
-	const canUseDirectInput = minCodeSize > 4;
 	bindEncoderMemory(wasmCore);
 	const scratchMemory = lzwScratchMemory;
 	if (!scratchMemory) return null;
-	let length: number;
-	if (canUseDirectInput) {
-		if (lzwInputScratchCapacity < indexStream.length) {
-			lzwInputScratchPointer = wasmCore.indexed_lzw_input_scratch_reserve(
-				indexStream.length,
-			);
-			lzwInputScratchCapacity = indexStream.length;
-		}
-		new Uint8Array(
-			scratchMemory.buffer,
-			lzwInputScratchPointer,
+
+	if (lzwInputScratchCapacity < indexStream.length) {
+		lzwInputScratchPointer = wasmCore.indexed_lzw_input_scratch_reserve(
 			indexStream.length,
-		).set(indexStream);
-		length = wasmCore.encode_indexed_lzw_scratch_from_input(
-			indexStream.length,
-			wasmMinCodeSize,
-			colorCount,
 		);
-	} else {
-		length = encodeIntoScratch(indexStream, wasmMinCodeSize, colorCount);
+		lzwInputScratchCapacity = indexStream.length;
 	}
+	const input = new Uint8Array(
+		scratchMemory.buffer,
+		lzwInputScratchPointer,
+		indexStream.length,
+	);
+	copyIndexedRows(data, indexStream, input, 0, indexStream.width);
+	const length = wasmCore.encode_indexed_lzw_scratch_from_input(
+		indexStream.length,
+		minCodeSize,
+		colorCount,
+	);
 	return new Uint8Array(
 		scratchMemory.buffer,
 		wasmCore.indexed_lzw_scratch_ptr(),

@@ -838,8 +838,8 @@ pub(crate) fn build_quality_flat_grid_palette(
     let mut red_sums = [0u32; 256];
     let mut green_sums = [0u32; 256];
     let mut blue_sums = [0u32; 256];
-    let mut color_grid_cells = [0u8; WU_HISTOGRAM_LEN];
-    for (position, color) in colors.iter().enumerate() {
+    let mut histogram_to_palette = take_quality_histogram_to_palette(mapping_len);
+    for color in &colors {
         let channels = [color.red, color.green, color.blue];
         let mut coordinates = [0usize; 3];
         for channel in 0..3 {
@@ -848,7 +848,7 @@ pub(crate) fn build_quality_flat_grid_palette(
                 usize::from(channels[channel] - minimum[channel]) * levels[channel] / range;
         }
         let cell = (coordinates[0] * levels[1] + coordinates[1]) * levels[2] + coordinates[2];
-        color_grid_cells[position] = cell as u8;
+        histogram_to_palette[usize::from(color.histogram_index)] = cell as u8;
         counts[cell] += 1;
         red_sums[cell] += u32::from(color.red);
         green_sums[cell] += u32::from(color.green);
@@ -873,14 +873,16 @@ pub(crate) fn build_quality_flat_grid_palette(
             ((blue_sums[cell] + count / 2) / count) as u8,
         ));
     }
+    // A full grid already uses the final palette indices. Only empty
+    // cells can change those indices when the palette closes the gaps.
+    if palette.len() < grid_len {
+        for color in &colors {
+            let index = &mut histogram_to_palette[usize::from(color.histogram_index)];
+            *index = grid_to_palette[usize::from(*index)];
+        }
+    }
     let padding = *palette.last().unwrap_or(&0);
     palette.resize(opaque_color_limit, padding);
-
-    let mut histogram_to_palette = take_quality_histogram_to_palette(mapping_len);
-    for (position, color) in colors.iter().enumerate() {
-        histogram_to_palette[usize::from(color.histogram_index)] =
-            grid_to_palette[usize::from(color_grid_cells[position])];
-    }
     recycle_quality_colors(colors);
     (palette, histogram_to_palette)
 }

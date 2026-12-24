@@ -289,43 +289,69 @@ fn encodes_full_256_color_literal_stream() {
 }
 
 #[test]
-fn nine_bit_literal_packer_matches_reference_bitstream() {
-    for length in [1usize, 2, 6, 7, 8, 14, 253, 254, 255, 508, 1024, 4096] {
-        let indices: Vec<u8> = (0..length)
-            .map(|index| ((index * 73 + index / 11) & 0xff) as u8)
+fn literal_packers_match_reference_bitstream() {
+    // Exercise all code widths, partial groups, clear codes and byte offsets.
+    for min_code_size in 2u8..=8 {
+        let code_size = usize::from(min_code_size) + 1;
+        let colors = 1usize << min_code_size;
+        let mut state = 0x4728_3691u32;
+        let pixels: Vec<u8> = (0..65536)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                (state as usize & (colors - 1)) as u8
+            })
             .collect();
-        let mut optimized = Vec::new();
-        encode_nine_bit_literal_codes(&mut optimized, &indices).unwrap();
+        for length in (1..=2048).chain([4095, 4096, 8191, 8192, 8193, 65535, 65536]) {
+            let indices = &pixels[..length];
+            let mut optimized = Vec::new();
+            let mut compressed = Vec::new();
+            encode_indexed_literal_lzw_to(
+                &mut optimized,
+                indices,
+                min_code_size,
+                colors,
+                &mut compressed,
+            )
+            .unwrap();
 
-        let mut reference = Vec::new();
-        let mut bits = 0u64;
-        let mut bit_count = 0usize;
-        for literals in indices.chunks(254) {
-            emit_raw_lzw_code(&mut reference, &mut bits, &mut bit_count, 9, 256);
-            for &pixel in literals {
-                emit_raw_lzw_code(
-                    &mut reference,
-                    &mut bits,
-                    &mut bit_count,
-                    9,
-                    usize::from(pixel),
-                );
+            let mut reference = Vec::new();
+            let mut bit = 0usize;
+            let mut emit = |code: usize| {
+                for shift in 0..code_size {
+                    if bit.is_multiple_of(8) {
+                        reference.push(0u8);
+                    }
+                    reference[bit / 8] |= (((code >> shift) & 1) as u8) << (bit % 8);
+                    bit += 1;
+                }
+            };
+            for literals in indices.chunks(colors - 2) {
+                emit(colors);
+                for &pixel in literals {
+                    emit(usize::from(pixel));
+                }
             }
+            emit(colors + 1);
+            assert_eq!(compressed, reference, "{colors} colors, {length} indices");
+            let mut direct = Vec::new();
+            encode_indexed_literal_lzw_direct_to_unchecked(
+                &mut direct,
+                indices,
+                min_code_size,
+                colors,
+            )
+            .unwrap();
+            assert_eq!(direct, optimized, "{colors} colors, {length} indices");
         }
-        emit_raw_lzw_code(&mut reference, &mut bits, &mut bit_count, 9, 257);
-        while bit_count > 0 {
-            reference.push(bits as u8);
-            bits >>= 8;
-            bit_count = bit_count.saturating_sub(8);
-        }
-
-        assert_eq!(optimized, reference, "length {length}");
     }
 }
 
 #[test]
 fn nine_bit_literal_direct_subblocks_match_buffered_writer() {
-    for length in [1usize, 254, 255, 508, 4096] {
+    // Check all final group sizes, sub-block boundaries and clear positions.
+    for length in (1usize..=2048).chain([4096, 8191, 8192, 8193, 65535]) {
         let indices: Vec<u8> = (0..length)
             .map(|index| ((index * 73 + index / 11) & 0xff) as u8)
             .collect();
@@ -337,6 +363,21 @@ fn nine_bit_literal_direct_subblocks_match_buffered_writer() {
         encode_indexed_literal_lzw_to(&mut buffered, &indices, 8, 256, &mut compressed).unwrap();
 
         assert_eq!(direct, buffered, "length {length}");
+    }
+}
+
+#[test]
+fn palette_validation_checks_each_byte_of_the_last_word_and_tail() {
+    for colors in [2, 4, 8, 16, 32, 64, 128] {
+        for length in 1..=72 {
+            let mut pixels = vec![colors as u8 - 1; length];
+            assert!(indices_fit_color_count(&pixels, colors));
+            for i in 0..length {
+                pixels[i] = colors as u8;
+                assert!(!indices_fit_color_count(&pixels, colors));
+                pixels[i] -= 1;
+            }
+        }
     }
 }
 
@@ -691,6 +732,23 @@ fn adaptive_histogram_matches_the_general_pair_scan() {
             );
         }
     }
+}
+
+#[test]
+fn short_sample_requires_one_color_more_than_the_palette_can_hold() {
+    let mut rgba: Vec<_> = (0..=256u16)
+        .flat_map(|i| [i as u8, (i >> 8) as u8, 42, 255])
+        .collect();
+    let needs_quantization = |pixels: &[u8]| quality_low_res_hints(pixels, 128).exact_impossible;
+    assert!(!needs_quantization(&rgba[..256 * 4]));
+    assert!(needs_quantization(&rgba));
+    // Transparency consumes one palette entry, even when its RGB repeats.
+    rgba[256 * 4 + 1] = 0;
+    assert!(!needs_quantization(&rgba));
+    rgba[256 * 4 + 3] = 127;
+    assert!(needs_quantization(&rgba));
+    rgba[3] = 0;
+    assert!(!needs_quantization(&rgba));
 }
 
 #[test]
@@ -1358,6 +1416,39 @@ fn wu_dense_palette_improves_weighted_error_without_approximate_mapping() {
 }
 
 #[test]
+fn flat_grid_closes_gaps_before_it_returns_palette_indices() {
+    let mut colors = Vec::new();
+    for red in [0u8, 16, 255] {
+        for green in [0u8, 16, 255] {
+            for blue in [0u8, 16, 255] {
+                colors.push(QuantizedColor {
+                    count: 1,
+                    histogram_index: quality_histogram_index_bits_const::<4>(red, green, blue)
+                        as u16,
+                    red,
+                    green,
+                    blue,
+                });
+            }
+        }
+    }
+    let (palette, mapping) = build_quality_flat_grid_palette(colors.clone(), 4096, 256, Vec::new());
+    // In each channel 0 and 16 use the first cell. All intermediate cells
+    // are empty. The last cell contains 255.
+    for color in colors {
+        let index = usize::from(mapping[usize::from(color.histogram_index)]);
+        let mean = |value| if value == 255 { 255 } else { 8 };
+        assert!(index < 8);
+        assert_eq!(
+            palette[index],
+            rgb_key(mean(color.red), mean(color.green), mean(color.blue))
+        );
+    }
+    recycle_quality_palette(palette);
+    recycle_quality_histogram_to_palette(mapping);
+}
+
+#[test]
 fn flat_grid_palette_improves_uniform_color_volume_error() {
     let mut colors = Vec::with_capacity(1 << 12);
     for red in 0..16u16 {
@@ -1693,17 +1784,24 @@ fn opaque_quality_histogram_fast_scan_matches_alpha_checked_scan() {
 #[test]
 fn color_index_reset_clears_all_keys_when_table_size_changes() {
     let mut table = ColorIndexTable::new(COLOR_INDEX_CAP);
-    for capacity in [
-        LARGE_COLOR_INDEX_CAP,
-        COLOR_INDEX_CAP,
-        LARGE_COLOR_INDEX_CAP,
-    ] {
-        for key in [0, 1, COLOR_INDEX_EMPTY, 0x00ff_ffff] {
-            table.insert_if_absent(key, 255);
-            assert_eq!(table.get(key), Some(255));
+    let keys = [
+        COLOR_INDEX_EMPTY,
+        0,
+        1,
+        0x0001_0000,
+        0x00ff_0000,
+        0x00ff_ffff,
+    ];
+    for capacity in [8, 32, LARGE_COLOR_INDEX_CAP, COLOR_INDEX_CAP, 8] {
+        for (i, key) in keys.into_iter().enumerate() {
+            table.insert_if_absent(key, 255 - i as u8);
+            table.insert_if_absent(key, 0);
+        }
+        for (i, key) in keys.into_iter().enumerate() {
+            assert_eq!(table.get(key), Some(255 - i as u8));
         }
         table.reset(capacity);
-        for key in [0, 1, COLOR_INDEX_EMPTY, 0x00ff_ffff] {
+        for key in keys {
             assert_eq!(table.get(key), None);
         }
     }
@@ -1791,6 +1889,96 @@ fn local_palette_mode_preserves_independent_exact_frame_colors() {
         assert_eq!(decoded, rgba[expected_start..expected_start + 16 * 16 * 4]);
     }
 }
+
+#[test]
+fn repeated_local_frames_preserve_delays_and_isolated_changes() {
+    // Place changes on both sides of block boundaries and in the short
+    // final block. Move the second change to the other end of the image.
+    let count = 19 * 35;
+    let base = [17, 23, 39, 255].repeat(count);
+    for changed in [0, 1, 127, 128, 255, 256, 511, 512, count - 2, count - 1] {
+        let mut overlay = base.clone();
+        overlay[changed * 4..changed * 4 + 4].fill(0);
+        let mut second = overlay.clone();
+        let extra = if changed < 256 { count - 6 } else { 7 };
+        second[extra * 4..extra * 4 + 4].fill(0);
+        let (a, b, c) = (base.as_slice(), overlay.as_slice(), second.as_slice());
+        let frames = [a, b, a, b, b, c, b, a, a];
+        let stream = frames.concat();
+        let delays = [0, 1, 255, 256, 65535, 30, 0, 19, 2];
+        for smallest in [false, true] {
+            let output = encode_rgba_local_palette_gif_inner(
+                &stream,
+                19,
+                35,
+                frames.len(),
+                DelaySource::PerFrame(&delays),
+                0,
+                TRANSPARENT_ALPHA_THRESHOLD,
+                RgbaQuantization::Quality,
+                smallest,
+                Vec::new(),
+            )
+            .unwrap();
+            let metadata = parse_metadata(&output).unwrap();
+            assert_eq!(metadata.frames.len(), frames.len());
+            for (index, expected) in frames.into_iter().enumerate() {
+                let frame = &metadata.frames[index];
+                assert_eq!(frame.delay, delays[index]);
+                assert_eq!(frame.disposal, if expected == a { 3 } else { 2 });
+                let decoded =
+                    decode_frame_pixels_inner(&output, &metadata, index, PixelFormat::Rgba)
+                        .unwrap();
+                assert_eq!(decoded, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn local_palette_row_reuse_handles_changed_pixels_and_late_overflow() {
+    let mut row = [19, 42, 11, 255].repeat(32);
+    row.extend_from_slice(&[0, 0, 0, 0].repeat(32));
+    let mut rgba = row.repeat(64);
+    rgba[4 * (17 * 64 + 9)] = 127;
+    rgba.extend_from_within(..);
+    // The second frame has more colors than the sample can see.
+    for value in 0..256 {
+        let offset = 4 * (64 * 64 + 48 * 64 + value);
+        rgba[offset..offset + 4].copy_from_slice(&[value as u8, 1, 2, 255]);
+    }
+    // Make the first two pixels different. The scan must still detect
+    // that the colors near the end of this frame need quantization.
+    rgba.extend_from_within(64 * 64 * 4..);
+    rgba[2 * 64 * 64 * 4] = 63;
+    let encoded = encode_rgba_local_palette_gif_inner(
+        &rgba,
+        64,
+        64,
+        3,
+        DelaySource::Constant(5),
+        0,
+        TRANSPARENT_ALPHA_THRESHOLD,
+        RgbaQuantization::Quality,
+        false,
+        Vec::new(),
+    )
+    .unwrap();
+    let metadata = parse_metadata(&encoded).unwrap();
+    assert_eq!(metadata.frames.len(), 3);
+    for (frame, info) in rgba.chunks_exact(64 * 64 * 4).zip(&metadata.frames) {
+        assert!(quality_low_res_hints(frame, TRANSPARENT_ALPHA_THRESHOLD).prefers_run_coalescing);
+        let (palette, indices, transparent) =
+            index_rgba_frames_quality(frame, TRANSPARENT_ALPHA_THRESHOLD);
+        assert_eq!(info.transparent_index, transparent);
+        assert_eq!(decode_frame_indices_inner(&encoded, info).unwrap(), indices);
+        for (i, rgb) in palette.iter().enumerate() {
+            let start = info.palette_offset + 3 * i;
+            assert_eq!(&encoded[start..start + 3], &rgb.to_be_bytes()[1..]);
+        }
+    }
+}
+
 #[test]
 fn packed_quality_histogram_indices_match_channel_indices() {
     // Test every five-bit cell with the unused bits and alpha clear or set.
@@ -1814,36 +2002,54 @@ fn packed_quality_histogram_indices_match_channel_indices() {
 }
 
 #[test]
-fn reciprocal_quality_averages_match_integer_division() {
+fn histogram_averages_match_integer_division_through_the_maximum_bin_size() {
     let verify = |sum: u32, count: u32| {
-        let reciprocal = (1u64 << 32) / u64::from(count);
+        let bin = RgbHistogramBin32 {
+            count,
+            red: sum,
+            green: 0,
+            blue: count * 255,
+        };
+        let expected = (u64::from(sum) + u64::from(count / 2)) / u64::from(count);
         assert_eq!(
-            rounded_histogram_average_u32_reciprocal(sum, count, reciprocal),
-            ((sum + count / 2) / count) as u8,
-            "sum={sum}, count={count}",
+            histogram_rgb(bin),
+            [expected as u8, 0, 255],
+            "sum={sum}, count={count}"
         );
     };
-    for count in [1u32, 2, 3, 7, 255, 256, 257, 65_535, 1_000_000] {
-        for sum in [
-            0,
-            count / 2,
-            count.saturating_sub(1),
-            count,
-            count * 127,
-            count * 255,
-        ] {
-            verify(sum, count);
+    for count in [
+        1u32,
+        2,
+        3,
+        7,
+        255,
+        256,
+        257,
+        65_535,
+        1_000_000,
+        1 << 24,
+        (1 << 24) + 1,
+        u32::MAX / 255,
+    ] {
+        for level in 0..255 {
+            let pivot = count * level + count.div_ceil(2);
+            verify(pivot - 1, count);
+            verify(pivot, count);
         }
+        verify(count * 255, count);
     }
     let mut state = 0x9e37_79b9u32;
     for _ in 0..250_000 {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let count = state % 1_000_000 + 1;
+        let count = state % (u32::MAX / 255) + 1;
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let sum = state % (count * 255 + 1);
+        let sum = (u64::from(state) % (u64::from(count) * 255 + 1)) as u32;
         verify(sum, count);
     }
+}
 
+#[test]
+fn reciprocal_weighted_averages_match_integer_division() {
     let verify_weighted = |sum: u32, count: u32| {
         let reciprocal = (1u64 << 31) / u64::from(count);
         let half = count / 2;

@@ -66,6 +66,7 @@ describe("encode-only quality entry", () => {
 			module.encode_rgba_quality_low_res_constant_delay_scratch_from_input;
 		let stableColors = 0;
 		let fullPalette = false;
+		let repeatedOverlay = false;
 		const prepareEncode = vi.fn((...args: Parameters<typeof encode>) => {
 			const [bytes, width, height, count] = args;
 			if (width === 128 && height === 128 && (count === 8 || count === 12)) {
@@ -76,8 +77,21 @@ describe("encode-only quality entry", () => {
 					bytes / 4,
 				);
 				const colors = new Set(pixels).size;
-				if (count === 12) stableColors = colors;
-				if (count === 8 && colors === 256) fullPalette = true;
+				if (count === 12 && !args[8] && !repeatedOverlay) {
+					const area = width * height;
+					const first = pixels.subarray(0, area);
+					repeatedOverlay =
+						first.includes(0) &&
+						first.some((p, i) => p !== pixels[area + i]) &&
+						first.every((p, i) => p === pixels[2 * area + i]);
+				}
+				if (count === 12 && args[8]) stableColors = colors;
+				if (count === 8 && colors === 256) {
+					fullPalette = true;
+					expect(args[8]).toBe(true);
+					expect(pixels[3]).toBe(pixels[0]);
+					expect(pixels[4]).not.toBe(pixels[0]);
+				}
 			}
 			return encode(...args);
 		});
@@ -123,7 +137,7 @@ describe("encode-only quality entry", () => {
 				128,
 				false,
 				false,
-				false,
+				true,
 			);
 			const frameArrayPasses = 16;
 			const lowResCalls = 23 + frameArrayPasses;
@@ -141,6 +155,7 @@ describe("encode-only quality entry", () => {
 				false,
 			);
 			expect(fullPalette).toBe(true);
+			expect(repeatedOverlay).toBe(true);
 			expect(stableColors).toBe(3);
 			// The frame-array pass runs the default smallest mode.
 			expect(prepareEncode).toHaveBeenLastCalledWith(
@@ -156,15 +171,15 @@ describe("encode-only quality entry", () => {
 				false,
 			);
 			expect(prepareLargeEncode).toHaveBeenCalledExactlyOnceWith(
-				1001 * 1000 * 4,
-				1001,
-				1000,
-				1,
+				4 * 1024 * 1024,
+				512,
+				128,
+				16,
 				0,
 				0,
 				128,
 				false,
-				false,
+				true,
 				false,
 			);
 			expect(prepareOutputPointer).toHaveBeenCalledTimes(1 + frameArrayPasses);
