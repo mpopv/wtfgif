@@ -134,9 +134,9 @@ operations increase WebAssembly memory. Call `dispose()` when you finish playbac
 
 ## Performance and tradeoffs
 
-The charts show results for 3.5.0. See the
-[encoder experiments](docs/encoder-experiments.md) for a comparison of each
-change with the published 3.4.0 package.
+The charts show results for 3.5.1. The [five encoder experiments](docs/encoder-trials-3.5.1.md)
+compare 3.5.1 with the published 3.5.0 package. The [previous tests](docs/encoder-experiments.md)
+compare 3.5.0 with 3.4.0.
 
 <!-- benchmark:readme-corpus:start -->
 These results use the 128×128 MakeEmoji animation with 8 frames.
@@ -145,18 +145,18 @@ The total includes the package import, initialization, and first encode in the s
 
 | Encoder | Median encode | 95th percentile | Median total | Bytes | RGB PSNR |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| wtfgif smallest (default) | 1.070 ms | 1.221 ms | 23.15 ms | 41,151 | 34.12 dB |
-| wtfgif fastest | 0.617 ms | 1.141 ms | 22.66 ms | 74,328 | 34.12 dB |
-| image-q + omggif | 208.086 ms | 211.301 ms | 211.08 ms | 38,339 | 31.47 dB |
-| sharp | 22.771 ms | 23.303 ms | 47.14 ms | 76,024 | 40.80 dB |
+| wtfgif smallest (default) | 0.967 ms | 1.060 ms | 29.12 ms | 41,151 | 34.12 dB |
+| wtfgif fastest | 0.554 ms | 0.656 ms | 28.77 ms | 74,328 | 34.12 dB |
+| image-q + omggif | 190.468 ms | 201.469 ms | 193.24 ms | 38,339 | 31.47 dB |
+| sharp | 20.457 ms | 21.642 ms | 42.31 ms | 76,024 | 40.80 dB |
 
 All four results preserve binary transparency, frame delays, and the loop count.
 Higher PSNR indicates less RGB error.
 
-Across 10 animations, image-q + omggif took 362.1× as long to encode
-as wtfgif in fastest mode. [sharp](https://sharp.pixelplumbing.com/) took 39.1× as long.
+Across 10 animations, image-q + omggif took 395.4× as long to encode
+as wtfgif in fastest mode. [sharp](https://sharp.pixelplumbing.com/) took 42.5× as long.
 The files from fastest mode were 1.37× the size of the image-q files and 1.17× the size
-of the sharp files. The default mode used 1.74× the time and 0.62× the bytes
+of the sharp files. The default mode used 1.68× the time and 0.62× the bytes
 of fastest mode. These ratios are geometric means. Sharp measured higher RGB
 PSNR than wtfgif on 6 of the 10 animations.
 
@@ -164,7 +164,7 @@ PSNR than wtfgif on 6 of the 10 animations.
 
 The tests ran on an Apple M3 Pro with Node.js 22.23.4.
 Each encoder used 40 fresh processes per animation.
-See [the samples](benchmarks/corpus.json) for the wtfgif source at `aeb1876`.
+See [the samples](benchmarks/corpus.json) for the wtfgif source at `17ad63b`.
 <!-- benchmark:readme-corpus:end -->
 
 ### Speed against file size
@@ -185,9 +185,9 @@ needs browser workers, so it appears only in the Chrome comparison below.
 ![Encode time in Chrome for wtfgif's two modes and five other GIF encoders](docs/encoder-race.svg)
 
 Encoding the same 8-frame 128×128 MakeEmoji animation through each library's
-public API in Chrome 159.0.8154.108, wtfgif took **0.680 ms** (73 KiB) in its fastest mode and
-**1.110 ms** (40 KiB) in its smallest mode. The other five took
-85–141 ms (**125×–208× slower than the fastest mode**)
+public API in Chrome 159.0.8154.113, wtfgif took **0.655 ms** (73 KiB) in its fastest mode and
+**1.075 ms** (40 KiB) in its smallest mode. The other five took
+80–132 ms (**122×–201× slower than the fastest mode**)
 and wrote 37 KiB–79 KiB. Each median uses 15 fresh browser processes
 per encoder. See [`benchmarks/encoder-race.json`](benchmarks/encoder-race.json).
 <!-- benchmark:readme-browser:end -->
@@ -208,16 +208,14 @@ per encoder. See [`benchmarks/encoder-race.json`](benchmarks/encoder-race.json).
 <!-- benchmark:readme-startup:start -->
 - **Startup time.** Call `initializeWasmGlobally()` once at startup. It loads
   WebAssembly and encodes test images. The median time to load and initialize
-  wtfgif was **22.0 ms** across 400 fresh Node.js processes in the default mode.
+  wtfgif was **28.1 ms** across 400 fresh Node.js processes in the default mode.
   The total time in the table includes this work.
 <!-- benchmark:readme-startup:end -->
-- **Memory stays allocated.** WebAssembly memory can grow but never shrink, and
-  wtfgif keeps its buffers for the next encode. The dictionary uses about
-  256 KiB more than in 3.4.0. The exact color table uses another 30 KiB.
-  In a test with 30 frames at 1920×1080, the default encoder held
-  375.8 MiB of WebAssembly memory. The test repeated the
-  MakeEmoji images in tiles. Encoding a 1×1 image next did not reduce memory
-  use. Allow space for the largest animation, the RGBA input and the GIF.
+- **Memory stays allocated.** WebAssembly memory can grow. The encoder
+  keeps its buffers for the next GIF. In the [memory tests](docs/encoder-trials-3.5.1.md#memory-and-program-size),
+  `wtfgif/encode` used 8.38 MiB after startup and 23.88 MiB after three
+  1024×1024 frames. The same tests on 3.5.0 used 7.81 MiB and 28.38 MiB.
+  Allow space for the largest animation, the RGBA input and the GIF.
 
 [BENCHMARKS.md](BENCHMARKS.md) has the full methodology, every fixture, and the
 raw results. Reproduce them with `npm run bench` (the corpus and the
