@@ -4,10 +4,11 @@ Bug reports and focused pull requests are welcome.
 
 ## Setup
 
-Use Node.js 22.3 or later for the full benchmarks. The FFmpeg benchmark
-requires Node.js 22. The library also supports Node.js 20.16 and later
-versions of Node.js 20. Install stable Rust and `wasm-pack` before you
-install the dependencies.
+Use Node.js 22.14 or a later version of Node.js 22 for all benchmarks.
+The SSIM test needs 22.14 or later. The FFmpeg test needs Node.js 22.
+The library supports Node.js 20.16 and later versions of Node.js 20.
+It also supports Node.js 22.3 and later. Install stable Rust and
+`wasm-pack` before you install the dependencies.
 
 ```bash
 cargo install wasm-pack --locked

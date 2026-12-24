@@ -335,25 +335,6 @@ pub(crate) fn rgba_run_end(
         use core::arch::wasm32::{u32x4_splat, v128_any_true, v128_load, v128_xor};
 
         let repeated = u32x4_splat(packed);
-        // Compare several groups in one step. The short loop locates the
-        // first different pixel when any group has a different value.
-        #[cfg(feature = "encode-only")]
-        while run_end + 16 <= pixel_count {
-            // SAFETY: All four loads fit in the next 16 RGBA pixels.
-            let mut different = v128_xor(
-                unsafe { v128_load(rgba_pointer.add(run_end * 4).cast()) },
-                repeated,
-            );
-            for offset in 1..4 {
-                let block =
-                    unsafe { v128_load(rgba_pointer.add(run_end * 4 + offset * 16).cast()) };
-                different = core::arch::wasm32::v128_or(different, v128_xor(block, repeated));
-            }
-            if v128_any_true(different) {
-                break;
-            }
-            run_end += 16;
-        }
         while run_end + 4 <= pixel_count {
             let block = unsafe { v128_load(rgba_pointer.add(run_end * 4).cast()) };
             if v128_any_true(v128_xor(block, repeated)) {
@@ -515,7 +496,12 @@ pub(crate) fn index_rgba_frames_quality_exact<const COALESCE_RUNS: bool>(
                     index
                 }
             };
-            unsafe { write_index_run(indexed_pointer.add(pixel_index), index, run_length) };
+            // A single pixel needs one byte, with no repeated-word setup.
+            if run_length == 1 {
+                unsafe { indexed_pointer.add(pixel_index).write(index) };
+            } else {
+                unsafe { write_index_run(indexed_pointer.add(pixel_index), index, run_length) };
+            }
             pixel_index = run_end;
         }
     } else {

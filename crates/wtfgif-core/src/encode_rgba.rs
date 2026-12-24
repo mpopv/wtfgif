@@ -673,17 +673,21 @@ pub(crate) fn index_rgba_frames_quality_small_exact(
     let mut previous_rgb = u32::MAX;
     let mut previous_index = 0u8;
     let mut pixel_index = 0usize;
-    // The first frame has nothing to copy from, so index it one run of a
-    // color at a time. Each run's first pixel is seen in scan order, so colors
-    // join the palette in the same order as the per-pixel scan below, which
-    // handles later frames: they are mostly copied from the previous frame,
-    // and their changed pixels measured faster one at a time.
-    let first_frame_end = frame_pixel_count.min(pixel_count);
-    while pixel_index < first_frame_end {
+    // Scan runs in the first frame and after each solid frame.
+    // After a frame with multiple runs, check for unchanged blocks
+    // in subsequent frames.
+    let mut run_limit = frame_pixel_count.min(pixel_count);
+    while pixel_index < run_limit {
         let packed = u32::from_le(unsafe {
             std::ptr::read_unaligned(rgba_pointer.add(pixel_index * 4).cast())
         });
-        let run_end = rgba_run_end(rgba_pointer, pixel_index, first_frame_end, packed);
+        let run_end = rgba_run_end(rgba_pointer, pixel_index, run_limit, packed);
+        if run_end == run_limit
+            && run_end - pixel_index == frame_pixel_count
+            && run_limit < pixel_count
+        {
+            run_limit += frame_pixel_count;
+        }
         let index = if ((packed >> 24) as u8) < alpha_threshold {
             if !has_transparent_pixels && palette.len() == SMALL_COLOR_LIMIT {
                 recycle_quality_palette(palette);

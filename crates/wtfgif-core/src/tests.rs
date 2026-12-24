@@ -2359,3 +2359,48 @@ fn nearest_mapping_handles_grids_with_padding_and_midpoint_ties() {
         );
     }
 }
+
+#[test]
+fn solid_frames_then_partial_runs_keep_the_same_palette_indices() {
+    for width in [1usize, 3, 4, 5, 15, 16, 17, 33, 129] {
+        let count = width * 3;
+        let mut rgba = [0, 0, 0, 0].repeat(count);
+        rgba.extend([14, 28, 42, 255].repeat(2 * count));
+        for pixel in 0..count * 3 {
+            let column = pixel % width;
+            if pixel == count * 3 - 1 {
+                rgba.extend([90, 91, 92, 255]);
+            } else if column == 1 {
+                rgba.extend([0, 0, 0, 0]);
+            } else {
+                rgba.extend([(column % 8) as u8, 15, 31, 255]);
+            }
+        }
+        let QualityIndexResult::Exact(expected) =
+            index_rgba_frames_quality_exact::<false>(&rgba, TRANSPARENT_ALPHA_THRESHOLD, 0)
+        else {
+            panic!("the test palette must be exact");
+        };
+        let QualityIndexResult::Exact(actual) =
+            index_rgba_frames_quality_exact::<true>(&rgba, TRANSPARENT_ALPHA_THRESHOLD, width)
+        else {
+            panic!("the run scan must keep the test palette");
+        };
+        assert_eq!(actual, expected, "row width {width}");
+        let small =
+            index_rgba_frames_quality_small_exact(&rgba, TRANSPARENT_ALPHA_THRESHOLD, count)
+                .unwrap();
+        assert_eq!(small, expected, "frame length {count}");
+    }
+}
+
+#[test]
+fn a_solid_first_frame_does_not_hide_palette_overflow() {
+    let mut rgba = [2, 4, 8, 255].repeat(16);
+    for red in 0..16 {
+        rgba.extend([red, 1, 1, 255]);
+    }
+    assert!(
+        index_rgba_frames_quality_small_exact(&rgba, TRANSPARENT_ALPHA_THRESHOLD, 16).is_none()
+    );
+}

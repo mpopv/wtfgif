@@ -21,6 +21,8 @@ All notable changes to wtfgif are documented here.
   Each possible index has its own slot for a given prefix.
 - Combine the color sums of adjacent pixels when both use the same
   histogram cell. Keep the same palette and pixel colors.
+- Compare four pixels at a time to find the end of a color run.
+  Continue the run scan after each frame that has only one color.
 - Pack more indices per write. Reuse the indices of identical rows when
   the encoder uses a local palette. Check all bytes before reusing a row.
 - Prevent color sums from overflowing during rounding on large images.
